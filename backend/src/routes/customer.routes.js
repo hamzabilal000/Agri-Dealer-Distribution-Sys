@@ -1,0 +1,11 @@
+const router = require('express').Router();
+const { protect } = require('../middleware/auth.middleware');
+const c = require('../controllers/customer.controller');
+router.use(protect);
+router.get('/names', c.getCustomerNames);
+router.get('/', c.getCustomers);
+router.get('/:id', c.getCustomer);
+router.post('/', c.createCustomer);
+router.put('/:id', c.updateCustomer);
+router.delete('/:id', c.deleteCustomer);
+module.exports = router;
