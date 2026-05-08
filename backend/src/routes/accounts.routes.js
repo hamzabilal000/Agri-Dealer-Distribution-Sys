@@ -1,0 +1,11 @@
+const router = require('express').Router();
+const { protect } = require('../middleware/auth.middleware');
+const a = require('../controllers/accounts.controller');
+router.use(protect);
+router.get('/customer-ledger/:customerId', a.getCustomerLedger);
+router.get('/company-ledger/:companyId', a.getCompanyLedger);
+router.get('/receivables', a.getReceivables);
+router.get('/payables-summary', a.getPayablesSummary);
+router.get('/cashbook', a.getCashBook);
+router.post('/collect-payment', a.recordCustomerPayment);
+module.exports = router;

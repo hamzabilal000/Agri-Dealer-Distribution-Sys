@@ -1,0 +1,164 @@
+import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { useAuth } from '../context/AuthContext.jsx'
+import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal } from 'react-icons/hi'
+import api from '../services/api.js'
+
+const navGroups = [
+  { items: [{ to: '/', icon: HiOutlineHome, label: 'Home', end: true }] },
+  {
+    title: 'DAILY TASKS', items: [
+      { to: '/sales', icon: HiOutlineDocumentText, label: 'Make a Sale' },
+      { to: '/purchases', icon: HiOutlineShoppingCart, label: 'New Purchase' },
+      { to: '/customers', icon: HiOutlineUsers, label: 'Customers' },
+    ]
+  },
+  {
+    title: 'STOCK', items: [
+      { to: '/inventory', icon: HiOutlineCube, label: 'Check Stock' },
+      { to: '/stock-logs', icon: HiOutlineClipboardList, label: 'Stock History' },
+    ]
+  },
+  {
+    title: 'MONEY', items: [
+      { to: '/accounts', icon: HiOutlineBookOpen, label: 'Money In/Out' },
+      { to: '/payables', icon: HiOutlineCreditCard, label: 'Bills to Pay' },
+    ]
+  },
+  {
+    title: 'MORE', items: [
+      { to: '/companies', icon: HiOutlineOfficeBuilding, label: 'Companies' },
+      { to: '/reports', icon: HiOutlineChartBar, label: 'Reports' },
+      { to: '/ai-prediction', icon: HiOutlineLightningBolt, label: 'AI Help' },
+    ]
+  },
+  {
+    title: 'SETTINGS', items: [
+      { to: '/branches', icon: HiOutlineSwitchHorizontal, label: 'Branches' },
+      { to: '/alerts', icon: HiOutlineBell, label: 'Alerts' },
+      { to: '/settings', icon: HiOutlineCog, label: 'Settings' },
+    ]
+  },
+]
+
+export default function Layout() {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [unread, setUnread] = useState(0)
+
+  // Get selected branch
+  const branch = (() => {
+    try { return JSON.parse(localStorage.getItem('selectedBranch')) } catch { return null }
+  })()
+
+  useEffect(() => {
+    api.get('/notifications?unreadOnly=true').then(r => setUnread(r.data.unreadCount || 0)).catch(() => {})
+    const interval = setInterval(() => {
+      api.get('/notifications?unreadOnly=true').then(r => setUnread(r.data.unreadCount || 0)).catch(() => {})
+    }, 30000)
+    return () => clearInterval(interval)
+  }, [])
+
+  const handleLogout = async () => { await logout(); navigate('/login') }
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-gv-bg">
+      {/* Sidebar */}
+      <aside className={`fixed inset-y-0 left-0 z-50 w-60 bg-gv-primary transform transition-transform duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-auto ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="flex flex-col h-full">
+          {/* Brand */}
+          <div style={{ padding: '14px 16px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+              <div style={{
+                width: '36px', height: '36px', borderRadius: '10px',
+                background: 'linear-gradient(135deg, #22a76b, #16a34a)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <span style={{ fontSize: '18px' }}>🌿</span>
+              </div>
+              <div>
+                <h1 style={{ color: 'white', fontWeight: '800', fontSize: '15px', lineHeight: '1.2' }}>GreenVault</h1>
+                <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '10px' }}>Business Manager</p>
+              </div>
+            </div>
+            {/* Branch Badge */}
+            {branch && (
+              <button
+                onClick={() => navigate('/select-branch')}
+                style={{
+                  width: '100%', padding: '8px 10px', borderRadius: '8px',
+                  background: 'rgba(34,167,107,0.15)', border: '1px solid rgba(34,167,107,0.2)',
+                  display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer',
+                  transition: 'all 0.2s',
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = 'rgba(34,167,107,0.25)'}
+                onMouseLeave={e => e.currentTarget.style.background = 'rgba(34,167,107,0.15)'}
+              >
+                <span style={{ fontSize: '14px' }}>🏢</span>
+                <span style={{ flex: 1, textAlign: 'left', fontSize: '11px', fontWeight: '600', color: '#22a76b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {branch.name}
+                </span>
+                <HiOutlineSwitchHorizontal style={{ width: '12px', height: '12px', color: 'rgba(34,167,107,0.6)', flexShrink: 0 }} />
+              </button>
+            )}
+          </div>
+
+          {/* Nav */}
+          <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto scrollbar-thin">
+            {navGroups.map((group, gi) => (
+              <div key={gi} className={group.title ? 'mt-3' : ''}>
+                {group.title && <p className="px-3 py-1.5 text-[9px] font-bold text-white/30 tracking-[0.15em] uppercase">{group.title}</p>}
+                {group.items.map(({ to, icon: Icon, label, end }) => (
+                  <NavLink key={to} to={to} end={end} onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) => `flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-all duration-200 ${isActive ? 'bg-white/15 text-white shadow-sm' : 'text-white/60 hover:bg-white/8 hover:text-white'}`}>
+                    <Icon className="w-4 h-4 flex-shrink-0" />
+                    <span>{label}</span>
+                    {label === 'Alerts' && unread > 0 && <span className="ml-auto bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">{unread}</span>}
+                  </NavLink>
+                ))}
+              </div>
+            ))}
+          </nav>
+
+          {/* User */}
+          <div className="p-3 border-t border-white/10">
+            <NavLink to="/settings" onClick={() => setSidebarOpen(false)} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-white/8 transition-colors">
+              <div className="w-8 h-8 rounded-full bg-gv-accent/30 flex items-center justify-center"><span className="text-white font-bold text-xs">{user?.username?.[0]?.toUpperCase() || 'A'}</span></div>
+              <div className="flex-1 min-w-0"><p className="text-white text-xs font-semibold truncate">{user?.fullName || 'Admin'}</p><p className="text-white/40 text-[10px] truncate">@{user?.username || 'admin'}</p></div>
+            </NavLink>
+            <button onClick={handleLogout} className="flex items-center gap-2.5 w-full px-3 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold">
+              <HiOutlineLogout className="w-4 h-4" /><span>Logout</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Overlay */}
+      {sidebarOpen && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setSidebarOpen(false)} />}
+
+      {/* Main */}
+      <div className="flex-1 flex flex-col min-w-0 h-full">
+        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-6 py-3 flex items-center justify-between">
+          <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 rounded-lg hover:bg-gv-bg transition-colors"><HiOutlineMenu className="w-6 h-6" /></button>
+          <div className="flex items-center gap-3 ml-auto">
+            {branch && (
+              <span style={{
+                padding: '4px 12px', borderRadius: '8px', fontSize: '12px',
+                fontWeight: '600', background: '#dcfce7', color: '#15803d',
+                display: 'none',
+              }} className="lg:inline-flex items-center gap-1">
+                📍 {branch.name}
+              </span>
+            )}
+            <NavLink to="/alerts" className="relative p-2 rounded-lg hover:bg-gv-bg transition-colors">
+              <HiOutlineBell className="w-5 h-5 text-gv-muted" />
+              {unread > 0 && <span className="notification-badge absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
+            </NavLink>
+          </div>
+        </header>
+        <main id="main-content" className="flex-1 p-6 overflow-y-auto"><Outlet /></main>
+      </div>
+    </div>
+  )
+}
