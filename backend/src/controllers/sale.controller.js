@@ -139,8 +139,12 @@ exports.recordPayment = async (req, res) => {
     await sale.save();
 
     if (sale.customer) {
-      const cust = await Customer.findById(sale.customer);
-      if (cust) { cust.outstandingBalance = Math.max(0, cust.outstandingBalance - pay); await cust.save(); }
+      // Recalculate from actual unpaid sales for accuracy
+      const unpaidAgg = await Sale.aggregate([
+        { $match: { customer: sale.customer, status: { $in: ['credit', 'partial'] } } },
+        { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+      ]);
+      await Customer.findByIdAndUpdate(sale.customer, { outstandingBalance: Math.max(0, unpaidAgg[0]?.total || 0) });
     }
     if (mode === 'cash' || !mode) await addCashEntry('collection', `Payment for ${sale.invoiceNumber}`, pay, 'in', sale.invoiceNumber, 'Sale', sale._id, req.branchId);
     res.json({ success: true, message: 'Payment recorded.', sale });
@@ -174,13 +178,54 @@ exports.createReturn = async (req, res) => {
 
     const retNum = `${sale.invoiceNumber}-R${String(sale.returns.length + 1).padStart(2, '0')}`;
     sale.returns.push({ returnNumber: retNum, items: retItems, totalReturnAmount: totalReturn, reason: reason || '', returnedAt: new Date() });
+
+    // ── Adjust sale financials after return ──
+    const oldRemaining = Math.max(0, sale.totalAmount - sale.paidAmount); // what customer still owed before return
+    sale.totalAmount = Math.max(0, sale.totalAmount - totalReturn);
+
+    // New remaining amount after the return reduced the total
+    const newRemaining = Math.max(0, sale.totalAmount - sale.paidAmount);
+
+    // How much of the customer's outstanding debt was eliminated by this return
+    const outstandingReduction = Math.max(0, oldRemaining - newRemaining);
+
+    // If the return exceeds the unpaid portion, the excess is a refund from what was already paid
+    const refundAmount = Math.max(0, totalReturn - outstandingReduction);
+
+    // Adjust paidAmount if there's a refund (customer overpaid relative to new total)
+    if (refundAmount > 0) {
+      sale.paidAmount = Math.max(0, sale.paidAmount - refundAmount);
+    }
+
+    // Recalculate sale status
+    if (sale.totalAmount <= 0) {
+      sale.status = 'returned';
+    } else if (sale.paidAmount >= sale.totalAmount) {
+      sale.status = 'paid';
+    } else if (sale.paidAmount > 0) {
+      sale.status = 'partial';
+    } else {
+      sale.status = 'credit';
+    }
+
     await sale.save();
 
-    // Reduce customer outstanding
+    // ── Update customer outstanding balance ──
     if (sale.customer) {
-      const cust = await Customer.findById(sale.customer);
-      if (cust) { cust.outstandingBalance = Math.max(0, cust.outstandingBalance - totalReturn); await cust.save(); }
+      // Recalculate from actual unpaid sales for accuracy
+      const unpaidSales = await Sale.aggregate([
+        { $match: { customer: sale.customer, status: { $in: ['credit', 'partial'] } } },
+        { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+      ]);
+      const actualOutstanding = unpaidSales[0]?.total || 0;
+      await Customer.findByIdAndUpdate(sale.customer, { outstandingBalance: Math.max(0, actualOutstanding) });
     }
+
+    // ── Cash book refund entry if paid money is being returned ──
+    if (refundAmount > 0) {
+      await addCashEntry('sale', `Refund for return ${retNum} against ${sale.invoiceNumber}`, refundAmount, 'out', retNum, 'Sale', sale._id, req.branchId);
+    }
+
     res.json({ success: true, message: `Return ${retNum} recorded.`, sale });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };

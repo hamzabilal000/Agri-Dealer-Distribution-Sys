@@ -31,6 +31,11 @@ const branchRoutes = require('./routes/branch.routes');
 const app = express();
 const PORT = process.env.PORT || 5005;
 
+// Trust proxy for production (Render/Vercel)
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1);
+}
+
 // Security Middleware
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 
@@ -97,8 +102,9 @@ const startServer = async () => {
   startAlertScheduler();
 
   app.listen(PORT, () => {
-    console.log(`\n🌿 GreenVault Backend running on http://localhost:${PORT}`);
-    console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}\n`);
+    console.log(`\n🌿 GreenVault Backend is active`);
+    console.log(`📊 Port: ${PORT}`);
+    console.log(`📊 Mode: ${process.env.NODE_ENV || 'development'}\n`);
   });
 };
 

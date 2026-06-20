@@ -4,6 +4,11 @@ node_modules/
 # environment files
 .env
 .env.*
+!.env.example
+
+# build output
+dist/
+build/
 
 # logs
 npm-debug.log*
@@ -13,3 +18,22 @@ yarn-error.log*
 # OS/editor
 .DS_Store
 .vscode/
+
+# archives
+*.7z
+*.zip
+*.tar.gz
+
+# nested duplicate folders (local copies)
+backend/backend/
+frontend/frontend/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# ML models (large binary files)
+ml-service/greenvault_model/*.pkl

@@ -15,14 +15,25 @@ exports.getCustomerLedger = async (req, res) => {
     // Build ledger entries
     const entries = [];
     for (const s of sales) {
-      entries.push({ date: s.saleDate, type: 'sale', description: `Sale ${s.invoiceNumber}`, debit: s.totalAmount, credit: 0, ref: s.invoiceNumber });
+      // Use original sale total (before returns reduced it) for the debit entry
+      const totalReturns = (s.returns || []).reduce((sum, r) => sum + (r.totalReturnAmount || 0), 0);
+      const originalTotal = s.totalAmount + totalReturns;
+      entries.push({ date: s.saleDate, type: 'sale', description: `Sale ${s.invoiceNumber}`, debit: originalTotal, credit: 0, ref: s.invoiceNumber });
       for (const p of s.payments) entries.push({ date: p.date, type: 'payment', description: `Payment for ${s.invoiceNumber}`, debit: 0, credit: p.amount, ref: s.invoiceNumber });
       for (const r of s.returns) entries.push({ date: r.returnedAt, type: 'return', description: `Return ${r.returnNumber}`, debit: 0, credit: r.totalReturnAmount, ref: r.returnNumber });
     }
     entries.sort((a, b) => new Date(a.date) - new Date(b.date));
     let balance = 0;
     for (const e of entries) { balance += e.debit - e.credit; e.runningBalance = balance; }
-    res.json({ success: true, customer: cust, entries, outstandingBalance: cust.outstandingBalance });
+
+    // Compute actual outstanding from unpaid sales
+    const unpaidAgg = await Sale.aggregate([
+      { $match: { customer: require('mongoose').Types.ObjectId(customerId), status: { $in: ['credit', 'partial'] } } },
+      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+    ]);
+    const actualOutstanding = Math.max(0, unpaidAgg[0]?.total || 0);
+
+    res.json({ success: true, customer: cust, entries, outstandingBalance: actualOutstanding });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 
@@ -48,40 +59,89 @@ exports.getCompanyLedger = async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 
-// ── RECEIVABLES SUMMARY (customers who owe) ──
+// ── RECEIVABLES SUMMARY (all who owe money) ──
+// Includes BOTH linked customers AND walk-in credit sales
 exports.getReceivables = async (req, res) => {
   try {
     const bf = {};
     if (req.branchId) bf.branchId = req.branchId;
-    // First get customers with recorded outstanding balance
-    const customersWithBalance = await Customer.find({ outstandingBalance: { $gt: 0 }, isActive: true, ...bf }).sort({ outstandingBalance: -1 }).lean();
-    
-    // Also check sales that are credit/partial to find any missing receivables
-    const unpaidSales = await Sale.aggregate([
-      { $match: { status: { $in: ['credit', 'partial'] }, customer: { $ne: null }, ...bf } },
-      { $group: { _id: '$customer', customerName: { $first: '$customerName' }, customerPhone: { $first: '$customerPhone' }, totalOwed: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
-      { $match: { totalOwed: { $gt: 0 } } },
-    ]);
-    
-    // Merge: use customer record data, but if a customer has unpaid sales but 0 outstandingBalance, include them
-    const customerMap = new Map();
-    for (const c of customersWithBalance) {
-      customerMap.set(c._id.toString(), c);
-    }
-    for (const s of unpaidSales) {
-      const id = s._id.toString();
-      if (!customerMap.has(id)) {
-        // Customer has unpaid sales but outstandingBalance is 0 - fix it
-        const cust = await Customer.findById(s._id).lean();
-        if (cust) {
-          // Update the actual outstandingBalance in DB
-          await Customer.findByIdAndUpdate(s._id, { outstandingBalance: s.totalOwed });
-          customerMap.set(id, { ...cust, outstandingBalance: s.totalOwed });
+
+    // ── 1. Get all unpaid sales (with AND without customer IDs) ──
+    const allUnpaidSales = await Sale.find({
+      status: { $in: ['credit', 'partial'] },
+      ...bf,
+    }).sort({ saleDate: -1 }).lean({ virtuals: true });
+
+    // ── 2. Group by customer ID (for linked customers) and by name (for walk-ins) ──
+    const customerMap = new Map(); // customerId -> { customer info, totalOwed }
+    const walkinMap = new Map();   // customerName -> { name, phone, totalOwed, sales }
+
+    for (const sale of allUnpaidSales) {
+      const owed = Math.max(0, (sale.totalAmount || 0) - (sale.paidAmount || 0));
+      if (owed <= 0) continue;
+
+      if (sale.customer) {
+        // Linked customer
+        const key = sale.customer.toString();
+        if (!customerMap.has(key)) {
+          customerMap.set(key, { customerId: sale.customer, totalOwed: 0, saleCount: 0 });
         }
+        const entry = customerMap.get(key);
+        entry.totalOwed += owed;
+        entry.saleCount++;
+      } else {
+        // Walk-in customer (no linked customer ID)
+        const key = `${sale.customerName || 'Walk-in Customer'}||${sale.customerPhone || ''}`;
+        if (!walkinMap.has(key)) {
+          walkinMap.set(key, { name: sale.customerName || 'Walk-in Customer', phone: sale.customerPhone || '', totalOwed: 0, saleCount: 0, isWalkin: true });
+        }
+        const entry = walkinMap.get(key);
+        entry.totalOwed += owed;
+        entry.saleCount++;
       }
     }
-    
-    const customers = Array.from(customerMap.values()).sort((a, b) => b.outstandingBalance - a.outstandingBalance);
+
+    // ── 3. Build results for linked customers ──
+    const customers = [];
+    for (const [id, entry] of customerMap) {
+      const cust = await Customer.findById(id).lean();
+      if (!cust) continue;
+
+      // Sync customer record if outstandingBalance is stale
+      if (Math.abs((cust.outstandingBalance || 0) - entry.totalOwed) > 0.01) {
+        await Customer.findByIdAndUpdate(id, { outstandingBalance: entry.totalOwed });
+      }
+
+      customers.push({
+        ...cust,
+        outstandingBalance: entry.totalOwed,
+        saleCount: entry.saleCount,
+        isWalkin: false,
+      });
+    }
+
+    // ── 4. Add walk-in customer entries ──
+    for (const [, entry] of walkinMap) {
+      customers.push({
+        _id: `walkin_${entry.name}_${entry.phone}`, // synthetic ID for frontend key
+        name: entry.name,
+        phone: entry.phone,
+        outstandingBalance: entry.totalOwed,
+        saleCount: entry.saleCount,
+        isWalkin: true,
+      });
+    }
+
+    // ── 5. Fix stale customer records (outstandingBalance > 0 but no unpaid sales) ──
+    const owingIds = new Set([...customerMap.keys()]);
+    const staleCustomers = await Customer.find({ outstandingBalance: { $gt: 0 }, isActive: true, ...bf }).lean();
+    for (const c of staleCustomers) {
+      if (!owingIds.has(c._id.toString())) {
+        await Customer.findByIdAndUpdate(c._id, { outstandingBalance: 0 });
+      }
+    }
+
+    customers.sort((a, b) => b.outstandingBalance - a.outstandingBalance);
     const total = customers.reduce((s, c) => s + c.outstandingBalance, 0);
     res.json({ success: true, customers, totalReceivable: total });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
@@ -124,10 +184,10 @@ exports.recordCustomerPayment = async (req, res) => {
     if (!customerId || !amount) return res.status(400).json({ success: false, message: 'Customer and amount required.' });
     const cust = await Customer.findById(customerId);
     if (!cust) return res.status(404).json({ success: false, message: 'Customer not found' });
-    const pay = Math.min(Number(amount), cust.outstandingBalance);
-    cust.outstandingBalance = Math.max(0, cust.outstandingBalance - pay);
-    await cust.save();
-    // Find oldest unpaid sale and apply payment
+
+    const pay = Number(amount);
+
+    // Apply payment to oldest unpaid sales first (FIFO)
     const unpaidSales = await Sale.find({ customer: customerId, status: { $in: ['credit', 'partial'] } }).sort({ saleDate: 1 });
     let remaining = pay;
     for (const sale of unpaidSales) {
@@ -140,8 +200,17 @@ exports.recordCustomerPayment = async (req, res) => {
       await sale.save();
       remaining -= apply;
     }
+
+    // Recalculate customer outstanding from actual unpaid sales (authoritative)
+    const unpaidAgg = await Sale.aggregate([
+      { $match: { customer: cust._id, status: { $in: ['credit', 'partial'] } } },
+      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+    ]);
+    cust.outstandingBalance = Math.max(0, unpaidAgg[0]?.total || 0);
+    await cust.save();
+
+    // Cash book entry
     if (mode === 'cash' || !mode) {
-      const CashBook = require('../models/CashBook');
       const today = new Date(); today.setHours(0,0,0,0);
       const cbQ = { date: today };
       if (req.branchId) cbQ.branchId = req.branchId;

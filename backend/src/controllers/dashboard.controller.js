@@ -56,22 +56,49 @@ exports.getDashboardStats = async (req, res) => {
       { $group: { _id: null, total: { $sum: { $subtract: ['$amount', '$paidAmount'] } } } },
     ]);
 
-    // ── Total Receivable (from customers who owe) ──
-    const receivableAgg = await Customer.aggregate([
-      { $match: { outstandingBalance: { $gt: 0 }, ...bf } },
-      { $group: { _id: null, total: { $sum: '$outstandingBalance' }, count: { $sum: 1 } } },
-    ]);
-    const totalReceivable = receivableAgg[0]?.total || 0;
-    const receivableCustomerCount = receivableAgg[0]?.count || 0;
-
-    // ── Also check from sales directly (in case customer outstandingBalance is stale) ──
-    const salesReceivable = await Sale.aggregate([
+    // ── Total Receivable (ALL unpaid sales — linked + walk-in customers) ──
+    const receivableAgg = await Sale.aggregate([
       { $match: { status: { $in: ['credit', 'partial'] }, ...bf } },
-      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } }, count: { $sum: 1 } } },
     ]);
-    const totalReceivableFromSales = salesReceivable[0]?.total || 0;
-    // Use whichever is higher to ensure we don't show 0 incorrectly
-    const actualReceivable = Math.max(totalReceivable, totalReceivableFromSales);
+    const actualReceivable = Math.max(0, receivableAgg[0]?.total || 0);
+    // Count unique customers/walk-in names
+    const receivableNamesAgg = await Sale.aggregate([
+      { $match: { status: { $in: ['credit', 'partial'] }, ...bf } },
+      { $addFields: { ownerKey: { $ifNull: ['$customer', '$customerName'] } } },
+      { $group: { _id: '$ownerKey' } },
+      { $count: 'count' },
+    ]);
+    const receivableCustomerCount = receivableNamesAgg[0]?.count || 0;
+
+    // ── Top Owing (linked customers + walk-in names) ──
+    // First get linked customers
+    const topOwingLinked = await Sale.aggregate([
+      { $match: { status: { $in: ['credit', 'partial'] }, customer: { $ne: null }, ...bf } },
+      { $group: { _id: '$customer', totalOwed: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+      { $match: { totalOwed: { $gt: 0 } } },
+      { $sort: { totalOwed: -1 } },
+      { $limit: 5 },
+    ]);
+    // Then walk-in customers
+    const topOwingWalkin = await Sale.aggregate([
+      { $match: { status: { $in: ['credit', 'partial'] }, customer: null, ...bf } },
+      { $group: { _id: '$customerName', totalOwed: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } }, phone: { $first: '$customerPhone' } } },
+      { $match: { totalOwed: { $gt: 0 } } },
+      { $sort: { totalOwed: -1 } },
+      { $limit: 5 },
+    ]);
+
+    const topOwingCustomers = [];
+    for (const entry of topOwingLinked) {
+      const c = await Customer.findById(entry._id).select('name phone').lean();
+      if (c) topOwingCustomers.push({ ...c, outstandingBalance: entry.totalOwed });
+    }
+    for (const entry of topOwingWalkin) {
+      topOwingCustomers.push({ _id: `walkin_${entry._id}`, name: entry._id || 'Walk-in Customer', phone: entry.phone || '', outstandingBalance: entry.totalOwed });
+    }
+    topOwingCustomers.sort((a, b) => b.outstandingBalance - a.outstandingBalance);
+    topOwingCustomers.splice(5); // keep top 5
 
     // ── Today's Sales ──
     const todaySalesAgg = await Sale.aggregate([
@@ -96,12 +123,6 @@ exports.getDashboardStats = async (req, res) => {
       .select('invoiceNumber customerName totalAmount paidAmount status saleDate paymentMode')
       .lean({ virtuals: true });
 
-    // ── Top Owing Customers ──
-    const topOwingCustomers = await Customer.find({ outstandingBalance: { $gt: 0 }, isActive: true, ...bf })
-      .sort({ outstandingBalance: -1 })
-      .limit(5)
-      .select('name phone outstandingBalance')
-      .lean();
 
     const recentLogs = await require('../models/StockLog').find(bf)
       .sort({ createdAt: -1 }).limit(5).lean();

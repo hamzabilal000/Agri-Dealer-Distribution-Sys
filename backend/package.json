@@ -4,7 +4,7 @@
   "description": "GreenVault FYP Backend - Company & Inventory Management System",
   "main": "src/server.js",
   "scripts": {
-    "start": "nodemon src/server.js",
+    "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed": "node src/utils/seed.js"
   },

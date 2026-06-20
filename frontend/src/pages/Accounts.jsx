@@ -102,9 +102,9 @@ export default function Accounts() {
         ) : (
         <div className="bg-white rounded-xl border border-gv-border overflow-hidden"><table className="w-full text-sm"><thead className="bg-gv-bg/50"><tr>{['Customer','Phone','Amount Owed','Actions'].map(h => <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gv-muted uppercase">{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-gv-border">{receivables.customers?.map(c => <tr key={c._id} className="hover:bg-gv-bg/30">
-            <td className="px-4 py-3 font-bold text-gv-text">{c.name}</td><td className="px-4 py-3 text-gv-muted">{c.phone || '—'}</td>
+            <td className="px-4 py-3 font-bold text-gv-text"><div className="flex items-center gap-2">{c.name}{c.isWalkin && <span style={{ fontSize: '9px', fontWeight: '700', padding: '1px 6px', borderRadius: '4px', background: '#fef3c7', color: '#b45309' }}>WALK-IN</span>}</div></td><td className="px-4 py-3 text-gv-muted">{c.phone || '—'}</td>
             <td className="px-4 py-3"><span style={{ fontWeight: '800', color: '#dc2626', background: '#fef2f2', padding: '3px 10px', borderRadius: '8px', fontSize: '13px' }}>{fmt(c.outstandingBalance)}</span></td>
-            <td className="px-4 py-3"><div className="flex gap-1"><button onClick={() => openCustomerLedger(c._id)} className="px-3 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-semibold hover:bg-blue-100">📒 Ledger</button><button onClick={() => { setPayModal(c); setPayAmt('') }} className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">💰 Collect</button></div></td>
+            <td className="px-4 py-3"><div className="flex gap-1">{!c.isWalkin && <><button onClick={() => openCustomerLedger(c._id)} className="px-3 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-semibold hover:bg-blue-100">📒 Ledger</button><button onClick={() => { setPayModal(c); setPayAmt('') }} className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">💰 Collect</button></>}{c.isWalkin && <span className="text-xs text-gv-muted italic">Credit sale — no linked customer</span>}</div></td>
           </tr>)}</tbody></table></div>
         )}
       </div>}

@@ -115,10 +115,12 @@ exports.getFinancialReport = async (req, res) => {
     for (const s of sales) { if (!custMap[s.customerName]) custMap[s.customerName] = { name: s.customerName, total: 0, count: 0 }; custMap[s.customerName].total += s.totalAmount; custMap[s.customerName].count++; }
     const customerWise = Object.values(custMap).sort((a, b) => b.total - a.total);
 
-    const custQ = { isActive: true };
-    if (req.branchId) custQ.branchId = req.branchId;
-    const customers = await Customer.find(custQ).lean();
-    const totalReceivable = customers.reduce((s, c) => s + (c.outstandingBalance || 0), 0);
+    // Total receivable from ALL unpaid sales (linked + walk-in customers)
+    const receivableAgg = await Sale.aggregate([
+      { $match: { status: { $in: ['credit', 'partial'] }, ...(req.branchId ? { branchId: req.branchId } : {}) } },
+      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+    ]);
+    const totalReceivable = Math.max(0, receivableAgg[0]?.total || 0);
 
     res.json({ success: true, totalRevenue, totalPurchases, grossProfit, totalReceivable, companyWise, customerWise, salesCount: sales.length, purchasesCount: purchases.length });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
