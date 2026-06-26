@@ -35,5 +35,5 @@ __pycache__/
 venv/
 .venv/
 
-# ML models (large binary files)
-ml-service/greenvault_model/*.pkl
+# ML models (large binary files - excluded only if >100MB)
+# ml-service/greenvault_model/*.pkl
