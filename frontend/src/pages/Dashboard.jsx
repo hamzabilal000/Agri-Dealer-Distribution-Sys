@@ -380,7 +380,19 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+      {/* Developer Credit */}
+      <div className={`transition-[opacity,transform] duration-1000 delay-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+        style={{ textAlign: 'center', marginTop: '48px', marginBottom: '8px' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 18px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.04), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
+          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22a76b', display: 'inline-block', animation: 'devPulse 2s ease-in-out infinite' }} />
+          <span style={{ fontSize: '11px', color: '#6a8178', fontWeight: '500', letterSpacing: '0.3px' }}>
+            Developed by <span style={{ color: '#17342c', fontWeight: '700' }}>Hamza Bilal</span>
+          </span>
+        </div>
+      </div>
+
       <style>{`
+        @keyframes devPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
         @keyframes waveHand {
           0%, 60%, 100% { transform: rotate(0deg); }
           10%, 30% { transform: rotate(20deg); }

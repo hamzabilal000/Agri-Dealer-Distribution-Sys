@@ -268,10 +268,18 @@ export default function Login() {
             </form>
           </div>
 
-          <p style={{ textAlign: 'center', fontSize: '11px', color: 'rgba(255,255,255,0.25)', marginTop: 'clamp(10px, 1.5vh, 20px)', lineHeight: '1.8' }}>
-            Vehari Zarai Corporation © {new Date().getFullYear()}<br />
-            <span style={{ color: 'rgba(34,167,107,0.5)', fontWeight: '600' }}>Made by Hamza Bilal</span>
-          </p>
+          <div className={`transition-[opacity,transform] duration-1000 delay-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+            style={{ textAlign: 'center', marginTop: 'clamp(14px, 2vh, 24px)' }}>
+            <p style={{ fontSize: '11px', color: 'rgba(255,255,255,0.3)', letterSpacing: '0.5px' }}>
+              © {new Date().getFullYear()} Vehari Zarai Corporation
+            </p>
+            <div style={{ marginTop: '6px', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
+              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22a76b', display: 'inline-block', animation: 'pulse 2s ease-in-out infinite' }} />
+              <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', fontWeight: '500', letterSpacing: '0.3px' }}>
+                Developed by <span style={{ color: '#22a76b', fontWeight: '700' }}>Hamza Bilal</span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -282,6 +290,7 @@ export default function Login() {
           66% { transform: translate(-10px, 15px) scale(0.95); }
         }
         @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
       `}</style>
     </div>
   )

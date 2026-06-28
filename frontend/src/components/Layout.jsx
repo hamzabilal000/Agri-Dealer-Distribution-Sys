@@ -130,9 +130,6 @@ export default function Layout() {
             <button onClick={handleLogout} className="flex items-center gap-2.5 w-full px-3 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold">
               <HiOutlineLogout className="w-4 h-4" /><span>Logout</span>
             </button>
-            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.06)', textAlign: 'center' }}>
-              <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.2)', letterSpacing: '0.05em' }}>Product of <span style={{ color: 'rgba(34,167,107,0.6)', fontWeight: '700' }}>Hamza Bilal</span></p>
-            </div>
           </div>
         </div>
       </aside>
@@ -160,17 +157,7 @@ export default function Layout() {
             </NavLink>
           </div>
         </header>
-        <main id="main-content" className="flex-1 p-6 overflow-y-auto">
-          <Outlet />
-          <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px' }}>
-            <p style={{ fontSize: '12px', color: '#6a8178', margin: 0 }}>
-              <span style={{ fontWeight: '700', color: '#22a76b' }}>Vehari Zarai Corporation</span> · <span style={{ fontFamily: 'serif' }}>وہاڑی زرعی کارپوریشن</span>
-            </p>
-            <p style={{ fontSize: '11px', color: '#9cb3a4', marginTop: '4px' }}>
-              Made with 💚 by <span style={{ fontWeight: '700', color: '#17342c' }}>Hamza Bilal</span>
-            </p>
-          </footer>
-        </main>
+        <main id="main-content" className="flex-1 p-6 overflow-y-auto"><Outlet /></main>
       </div>
     </div>
   )
