@@ -130,6 +130,11 @@ export default function Layout() {
             <button onClick={handleLogout} className="flex items-center gap-2.5 w-full px-3 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold">
               <HiOutlineLogout className="w-4 h-4" /><span>Logout</span>
             </button>
+            <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
+              <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.18)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                Product of <span style={{ color: 'rgba(34,167,107,0.7)', fontWeight: '700', letterSpacing: '0.05em' }}>Hamza Bilal</span>
+              </p>
+            </div>
           </div>
         </div>
       </aside>
