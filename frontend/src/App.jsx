@@ -21,14 +21,21 @@ import Layout from './components/Layout.jsx'
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth()
-  if (loading) {
+  const [splashDone, setSplashDone] = React.useState(false)
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => setSplashDone(true), 3500)
+    return () => clearTimeout(timer)
+  }, [])
+
+  if (loading || !splashDone) {
     return (
       <div style={{
         minHeight: '100vh', display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
         background: 'linear-gradient(135deg, #0a1f14 0%, #164228 40%, #1a5035 70%, #0e2d1b 100%)',
       }}>
-        <div style={{ animation: 'splashFadeIn 0.8s ease forwards' }}>
+        <div style={{ animation: 'splashFadeIn 1.2s ease forwards' }}>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="120" height="120" style={{ filter: 'drop-shadow(0 8px 24px rgba(0,0,0,0.3))' }}>
             <defs>
               <linearGradient id="sbg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -71,25 +78,33 @@ function ProtectedRoute({ children }) {
         <p style={{
           marginTop: '24px', fontSize: '22px', fontFamily: 'serif', color: 'rgba(255,255,255,0.85)',
           fontWeight: '600', direction: 'rtl', letterSpacing: '1px',
-          animation: 'splashTextIn 0.8s ease 0.3s forwards', opacity: 0,
+          animation: 'splashTextIn 1s ease 0.8s forwards', opacity: 0,
         }}>
           وہاڑی زرعی کارپوریشن
         </p>
+        <div style={{
+          marginTop: '6px', width: '60px', height: '2px', borderRadius: '2px',
+          background: 'linear-gradient(90deg, transparent, #22a76b, transparent)',
+          animation: 'splashLineIn 0.8s ease 1.4s forwards', opacity: 0,
+        }} />
         <p style={{
-          marginTop: '8px', fontSize: '13px', color: 'rgba(255,255,255,0.3)',
+          marginTop: '10px', fontSize: '13px', color: 'rgba(255,255,255,0.3)',
           fontWeight: '500', letterSpacing: '3px', textTransform: 'uppercase',
-          animation: 'splashTextIn 0.8s ease 0.5s forwards', opacity: 0,
+          animation: 'splashTextIn 1s ease 1.8s forwards', opacity: 0,
         }}>
           Vehari Zarai Corporation
         </p>
         <div style={{
-          marginTop: '32px', width: '40px', height: '40px',
-          border: '3px solid rgba(255,255,255,0.1)', borderTop: '3px solid #22a76b',
-          borderRadius: '50%', animation: 'splashSpin 1s linear infinite',
+          marginTop: '36px', width: '36px', height: '36px',
+          border: '3px solid rgba(255,255,255,0.08)', borderTop: '3px solid #22a76b',
+          borderRadius: '50%', animation: 'splashSpinIn 0.6s ease 2.2s forwards, splashSpin 1s linear 2.2s infinite',
+          opacity: 0,
         }} />
         <style>{`
-          @keyframes splashFadeIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
-          @keyframes splashTextIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+          @keyframes splashFadeIn { from { opacity: 0; transform: scale(0.85) translateY(20px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+          @keyframes splashTextIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
+          @keyframes splashLineIn { from { opacity: 0; width: 0; } to { opacity: 1; width: 60px; } }
+          @keyframes splashSpinIn { from { opacity: 0; } to { opacity: 1; } }
           @keyframes splashSpin { to { transform: rotate(360deg); } }
         `}</style>
       </div>
