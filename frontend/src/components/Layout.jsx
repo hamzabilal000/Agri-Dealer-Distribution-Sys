@@ -157,7 +157,21 @@ export default function Layout() {
             </NavLink>
           </div>
         </header>
-        <main id="main-content" className="flex-1 p-6 overflow-y-auto"><Outlet /></main>
+        <main id="main-content" className="flex-1 p-6 overflow-y-auto">
+          <Outlet />
+          <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 20px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.03), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
+              <span style={{ fontSize: '14px', animation: 'leafSpin 4s ease-in-out infinite' }}>🌿</span>
+              <span style={{ fontSize: '12px', color: '#17342c', fontWeight: '700' }}>Vehari Zarai Corporation</span>
+              <span style={{ color: '#dde9d7' }}>·</span>
+              <span style={{ fontSize: '13px', fontFamily: 'serif', color: '#22a76b', fontWeight: '600' }}>وہاڑی زرعی کارپوریشن</span>
+            </div>
+          </footer>
+          <style>{`
+            @keyframes footerFadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+            @keyframes leafSpin { 0%, 100% { transform: rotate(0deg) scale(1); } 25% { transform: rotate(10deg) scale(1.1); } 75% { transform: rotate(-10deg) scale(1.1); } }
+          `}</style>
+        </main>
       </div>
     </div>
   )
