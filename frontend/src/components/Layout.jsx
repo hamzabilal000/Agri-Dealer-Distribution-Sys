@@ -160,7 +160,17 @@ export default function Layout() {
             </NavLink>
           </div>
         </header>
-        <main id="main-content" className="flex-1 p-6 overflow-y-auto"><Outlet /></main>
+        <main id="main-content" className="flex-1 p-6 overflow-y-auto">
+          <Outlet />
+          <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px' }}>
+            <p style={{ fontSize: '12px', color: '#6a8178', margin: 0 }}>
+              <span style={{ fontWeight: '700', color: '#22a76b' }}>Vehari Zarai Corporation</span> · <span style={{ fontFamily: 'serif' }}>وہاڑی زرعی کارپوریشن</span>
+            </p>
+            <p style={{ fontSize: '11px', color: '#9cb3a4', marginTop: '4px' }}>
+              Made with 💚 by <span style={{ fontWeight: '700', color: '#17342c' }}>Hamza Bilal</span>
+            </p>
+          </footer>
+        </main>
       </div>
     </div>
   )
