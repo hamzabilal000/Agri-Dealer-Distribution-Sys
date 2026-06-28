@@ -69,7 +69,8 @@ export default function Dashboard() {
       >
         <div>
           <h1 style={{ fontSize: '28px', fontWeight: '900', color: '#17342c', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <span style={{ fontSize: '32px' }}>👋</span> Welcome Back!
+            <span style={{ fontSize: '32px', display: 'inline-block', animation: 'waveHand 1.8s ease-in-out infinite' }}>👋</span>
+            <span>Welcome back, <span style={{ color: '#22a76b', animation: 'fadeSlideIn 0.8s ease forwards' }}>Haider</span>!</span>
           </h1>
           <p style={{ color: '#6a8178', fontSize: '14px' }}>
             Here's what's happening in your business today
@@ -379,6 +380,17 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+      <style>{`
+        @keyframes waveHand {
+          0%, 60%, 100% { transform: rotate(0deg); }
+          10%, 30% { transform: rotate(20deg); }
+          20%, 40% { transform: rotate(-10deg); }
+        }
+        @keyframes fadeSlideIn {
+          from { opacity: 0; transform: translateX(-8px); }
+          to { opacity: 1; transform: translateX(0); }
+        }
+      `}</style>
     </div>
   )
 }

@@ -108,9 +108,12 @@ export default function Login() {
             <span style={{ fontSize: 'clamp(22px, 3vh, 32px)' }}>🌿</span>
           </div>
 
-          <h1 style={{ fontSize: 'clamp(32px, 4.5vh, 48px)', fontWeight: '900', color: 'white', lineHeight: '1.1', marginBottom: 'clamp(6px, 1vh, 12px)' }}>
-            Green<span style={{ color: '#22a76b' }}>Vault</span>
+          <h1 style={{ fontSize: 'clamp(28px, 4vh, 42px)', fontWeight: '900', color: 'white', lineHeight: '1.1', marginBottom: '2px' }}>
+            Vehari <span style={{ color: '#22a76b' }}>Zarai</span> Corp.
           </h1>
+          <p style={{ color: 'rgba(255,255,255,0.45)', fontSize: 'clamp(14px, 1.8vh, 18px)', fontFamily: 'serif', direction: 'rtl', marginBottom: 'clamp(4px, 0.8vh, 8px)' }}>
+            وہاڑی زرعی کارپوریشن
+          </p>
           <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: 'clamp(13px, 1.6vh, 16px)', lineHeight: '1.6', maxWidth: '400px', marginBottom: 'clamp(16px, 3vh, 36px)' }}>
             Your complete business management solution — track inventory, manage sales, and grow your business with ease.
           </p>
@@ -163,7 +166,7 @@ export default function Login() {
               }}>
                 <span style={{ fontSize: '20px' }}>🌿</span>
               </div>
-              <h1 style={{ fontSize: '24px', fontWeight: '900', color: 'white' }}>GreenVault</h1>
+              <h1 style={{ fontSize: '20px', fontWeight: '900', color: 'white' }}>Vehari Zarai Corp.</h1>
             </div>
           </div>
 
@@ -184,7 +187,7 @@ export default function Login() {
               }}>
                 <HiOutlineLockClosed style={{ width: 'clamp(18px, 2.4vh, 24px)', height: 'clamp(18px, 2.4vh, 24px)', color: '#22a76b' }} />
               </div>
-              <h2 style={{ fontSize: 'clamp(18px, 2.6vh, 24px)', fontWeight: '800', color: '#17342c', marginBottom: '4px' }}>Welcome Back</h2>
+              <h2 style={{ fontSize: 'clamp(18px, 2.6vh, 24px)', fontWeight: '800', color: '#17342c', marginBottom: '4px' }}>Welcome Back, Haider!</h2>
               <p style={{ color: '#6a8178', fontSize: 'clamp(12px, 1.4vh, 14px)' }}>Sign in to manage your business</p>
             </div>
 
@@ -265,8 +268,9 @@ export default function Login() {
             </form>
           </div>
 
-          <p style={{ textAlign: 'center', fontSize: '11px', color: 'rgba(255,255,255,0.25)', marginTop: 'clamp(10px, 1.5vh, 20px)' }}>
-            GreenVault © {new Date().getFullYear()} — Smart Business Management
+          <p style={{ textAlign: 'center', fontSize: '11px', color: 'rgba(255,255,255,0.25)', marginTop: 'clamp(10px, 1.5vh, 20px)', lineHeight: '1.8' }}>
+            Vehari Zarai Corporation © {new Date().getFullYear()}<br />
+            <span style={{ color: 'rgba(34,167,107,0.5)', fontWeight: '600' }}>Made by Hamza Bilal</span>
           </p>
         </div>
       </div>

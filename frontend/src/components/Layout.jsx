@@ -78,8 +78,8 @@ export default function Layout() {
                 <span style={{ fontSize: '18px' }}>🌿</span>
               </div>
               <div>
-                <h1 style={{ color: 'white', fontWeight: '800', fontSize: '15px', lineHeight: '1.2' }}>GreenVault</h1>
-                <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '10px' }}>Business Manager</p>
+                <h1 style={{ color: 'white', fontWeight: '800', fontSize: '13px', lineHeight: '1.2' }}>Vehari Zarai Corp.</h1>
+                <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: '10px', fontFamily: 'serif', direction: 'rtl' }}>وہاڑی زرعی کارپوریشن</p>
               </div>
             </div>
             {/* Branch Badge */}
@@ -124,12 +124,15 @@ export default function Layout() {
           {/* User */}
           <div className="p-3 border-t border-white/10">
             <NavLink to="/settings" onClick={() => setSidebarOpen(false)} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-white/8 transition-colors">
-              <div className="w-8 h-8 rounded-full bg-gv-accent/30 flex items-center justify-center"><span className="text-white font-bold text-xs">{user?.username?.[0]?.toUpperCase() || 'A'}</span></div>
-              <div className="flex-1 min-w-0"><p className="text-white text-xs font-semibold truncate">{user?.fullName || 'Admin'}</p><p className="text-white/40 text-[10px] truncate">@{user?.username || 'admin'}</p></div>
+              <div className="w-8 h-8 rounded-full bg-gv-accent/30 flex items-center justify-center"><span className="text-white font-bold text-xs">{user?.username?.[0]?.toUpperCase() || 'H'}</span></div>
+              <div className="flex-1 min-w-0"><p className="text-white text-xs font-semibold truncate">Haider</p><p className="text-white/40 text-[10px] truncate">@{user?.username || 'haider'}</p></div>
             </NavLink>
             <button onClick={handleLogout} className="flex items-center gap-2.5 w-full px-3 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold">
               <HiOutlineLogout className="w-4 h-4" /><span>Logout</span>
             </button>
+            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.06)', textAlign: 'center' }}>
+              <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.2)', letterSpacing: '0.05em' }}>Product of <span style={{ color: 'rgba(34,167,107,0.6)', fontWeight: '700' }}>Hamza Bilal</span></p>
+            </div>
           </div>
         </div>
       </aside>
