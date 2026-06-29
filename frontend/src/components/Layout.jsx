@@ -144,7 +144,7 @@ export default function Layout() {
 
       {/* Main */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
-        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-6 py-3 flex items-center justify-between">
+        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-4 sm:px-6 py-3 flex items-center justify-between">
           <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 rounded-lg hover:bg-gv-bg transition-colors"><HiOutlineMenu className="w-6 h-6" /></button>
           <div className="flex items-center gap-3 ml-auto">
             {branch && (
@@ -162,7 +162,7 @@ export default function Layout() {
             </NavLink>
           </div>
         </header>
-        <main id="main-content" className="flex-1 p-6 overflow-y-auto">
+        <main id="main-content" className="flex-1 p-4 sm:p-6 overflow-y-auto">
           <Outlet />
           <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 20px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.03), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>

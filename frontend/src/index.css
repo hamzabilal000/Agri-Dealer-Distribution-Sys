@@ -289,6 +289,64 @@ nav a.active::before {
 }
 
 /* ═══════════════════════════════════════════
+   MOBILE RESPONSIVENESS
+   ═══════════════════════════════════════════ */
+
+@media (max-width: 768px) {
+  #main-content { padding: 16px !important; }
+
+  #main-content > div { max-width: 100% !important; }
+
+  /* Touch-friendly tap targets */
+  button, a, [role="button"] { min-height: 44px; }
+
+  /* Smooth touch scrolling */
+  main, nav { -webkit-overflow-scrolling: touch; }
+
+  /* Better touch feedback */
+  button:active, a:active { transform: scale(0.97) !important; opacity: 0.9; }
+
+  /* Prevent text selection on touch */
+  nav a, button { -webkit-user-select: none; user-select: none; }
+
+  /* Footer on mobile */
+  footer { margin-top: 24px !important; }
+  footer > div { padding: 6px 14px !important; gap: 6px !important; flex-wrap: wrap; justify-content: center; }
+
+  /* Tables scroll horizontally */
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Modal full width on mobile */
+  .gv-modal-panel { border-radius: 0.75rem !important; margin: 8px !important; }
+}
+
+@media (max-width: 480px) {
+  #main-content { padding: 12px !important; }
+}
+
+/* Mobile animation - reduce motion for performance */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Touch ripple effect for mobile */
+@media (hover: none) {
+  button:active, a:active, [role="button"]:active {
+    transform: scale(0.96) !important;
+    transition: transform 0.1s ease !important;
+  }
+}
+
+/* Safe area for notched phones */
+@supports (padding-bottom: env(safe-area-inset-bottom)) {
+  #main-content { padding-bottom: calc(16px + env(safe-area-inset-bottom)) !important; }
+  aside { padding-bottom: env(safe-area-inset-bottom); }
+}
+
+/* ═══════════════════════════════════════════
    PRINT — hide sidebar/header
    ═══════════════════════════════════════════ */
 

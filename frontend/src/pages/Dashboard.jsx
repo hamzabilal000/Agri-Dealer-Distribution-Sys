@@ -68,7 +68,7 @@ export default function Dashboard() {
         style={{ marginBottom: '28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px', outline: 'none', border: 'none' }}
       >
         <div>
-          <h1 style={{ fontSize: '28px', fontWeight: '900', color: '#17342c', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <h1 className="mobile-welcome" style={{ fontSize: '28px', fontWeight: '900', color: '#17342c', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '12px' }}>
             <span style={{ fontSize: '32px', display: 'inline-block', animation: 'waveHand 1.8s ease-in-out infinite' }}>👋</span>
             <span>Welcome back, <span style={{ color: '#22a76b', animation: 'fadeSlideIn 0.8s ease forwards' }}>Haider</span>!</span>
           </h1>
@@ -99,7 +99,7 @@ export default function Dashboard() {
         <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#17342c', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
           ⚡ Quick Actions
         </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '14px' }}>
           {quickActions.map((action, i) => (
             <Link key={action.to} to={action.to} style={{
               textDecoration: 'none', padding: '22px', borderRadius: '18px',
@@ -129,7 +129,7 @@ export default function Dashboard() {
         <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#17342c', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
           📊 Business Overview
         </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '12px' }}>
           {summaryCards.map((card, i) => {
             const Wrapper = card.link ? Link : 'div'
             return (
@@ -166,7 +166,7 @@ export default function Dashboard() {
           <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#17342c', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             🔔 Needs Attention
           </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(140px, 100%), 1fr))', gap: '12px' }}>
             {alertCards.filter(c => c.value > 0).map((card, i) => (
               <Link key={i} to={card.link} style={{
                 textDecoration: 'none', padding: '16px', borderRadius: '14px',
@@ -194,7 +194,7 @@ export default function Dashboard() {
       )}
 
       {/* Two Column: Top Owing + Recent Sales */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px', marginBottom: '28px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(340px, 100%), 1fr))', gap: '20px', marginBottom: '28px' }}>
         {/* Top Owing Customers */}
         {stats?.topOwingCustomers?.length > 0 && (
           <div className={`transition-[opacity,transform] duration-700 delay-400 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
@@ -313,7 +313,7 @@ export default function Dashboard() {
         <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#17342c', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
           🛠️ More Tools
         </h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(140px, 100%), 1fr))', gap: '10px' }}>
           {[
             { to: '/companies', icon: HiOutlineOfficeBuilding, label: 'Companies', color: '#164228' },
             { to: '/customers', icon: HiOutlineUsers, label: 'Customers', color: '#0891b2' },
@@ -393,6 +393,10 @@ export default function Dashboard() {
 
       <style>{`
         @keyframes devPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
+        @media (max-width: 480px) {
+          .mobile-welcome { font-size: 20px !important; gap: 8px !important; }
+          .mobile-welcome span:first-child { font-size: 26px !important; }
+        }
         @keyframes waveHand {
           0%, 60%, 100% { transform: rotate(0deg); }
           10%, 30% { transform: rotate(20deg); }
