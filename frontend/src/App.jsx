@@ -105,7 +105,11 @@ function SplashScreen() {
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth()
-  if (loading) return <SplashScreen />
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center bg-gv-bg">
+      <div className="animate-spin rounded-full h-10 w-10 border-4 border-gv-primary border-t-transparent" />
+    </div>
+  )
   return user ? children : <Navigate to="/login" replace />
 }
 
