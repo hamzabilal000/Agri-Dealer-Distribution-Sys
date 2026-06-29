@@ -132,7 +132,7 @@ export default function Layout() {
             </button>
             <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
               <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.18)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                Product of <span style={{ color: 'rgba(34,167,107,0.7)', fontWeight: '700', letterSpacing: '0.05em' }}>Hamza Bilal</span>
+                Product of <a href="https://hamzabilal-dev.vercel.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'rgba(34,167,107,0.7)', fontWeight: '700', letterSpacing: '0.05em', textDecoration: 'none' }}>Hamza Bilal</a>
               </p>
             </div>
           </div>

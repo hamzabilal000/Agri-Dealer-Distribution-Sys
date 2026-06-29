@@ -276,7 +276,7 @@ export default function Login() {
             <div style={{ marginTop: '6px', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
               <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22a76b', display: 'inline-block', animation: 'pulse 2s ease-in-out infinite' }} />
               <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', fontWeight: '500', letterSpacing: '0.3px' }}>
-                Developed by <span style={{ color: '#22a76b', fontWeight: '700' }}>Hamza Bilal</span>
+                Developed by <a href="https://hamzabilal-dev.vercel.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#22a76b', fontWeight: '700', textDecoration: 'none' }}>Hamza Bilal</a>
               </span>
             </div>
           </div>

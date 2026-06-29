@@ -386,7 +386,7 @@ export default function Dashboard() {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 18px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.04), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
           <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22a76b', display: 'inline-block', animation: 'devPulse 2s ease-in-out infinite' }} />
           <span style={{ fontSize: '11px', color: '#6a8178', fontWeight: '500', letterSpacing: '0.3px' }}>
-            Developed by <span style={{ color: '#17342c', fontWeight: '700' }}>Hamza Bilal</span>
+            Developed by <a href="https://hamzabilal-dev.vercel.app/" target="_blank" rel="noopener noreferrer" style={{ color: '#17342c', fontWeight: '700', textDecoration: 'none' }}>Hamza Bilal</a>
           </span>
         </div>
       </div>
