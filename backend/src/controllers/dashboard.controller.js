@@ -19,11 +19,11 @@ exports.getDashboardStats = async (req, res) => {
     const now = new Date();
     const thirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
-    // Today's date range
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
+    // Today's date range in PKT (UTC+5)
+    const pktOffset = 5 * 60 * 60 * 1000;
+    const nowPKT = new Date(now.getTime() + pktOffset);
+    const todayStart = new Date(Date.UTC(nowPKT.getUTCFullYear(), nowPKT.getUTCMonth(), nowPKT.getUTCDate()) - pktOffset);
+    const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
 
     const allItems = await Inventory.find({ isActive: true, ...bf }).lean();
     const lowStockCount = allItems.filter((i) => i.quantity <= i.lowStockThreshold).length;
