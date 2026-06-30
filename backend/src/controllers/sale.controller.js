@@ -151,6 +151,120 @@ exports.recordPayment = async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 };
 
+// ── UPDATE SALE ──
+exports.updateSale = async (req, res) => {
+  try {
+    const sale = await Sale.findById(req.params.id);
+    if (!sale) return res.status(404).json({ success: false, message: 'Sale not found' });
+
+    const { customerName, customerPhone, items, discountAmount, paymentMode, paidAmount, notes } = req.body;
+
+    // Restore old stock
+    for (const oldItem of sale.items) {
+      const inv = await Inventory.findById(oldItem.inventory);
+      if (inv) {
+        const prev = inv.quantity;
+        inv.quantity += oldItem.quantity;
+        await inv.save();
+        await StockLog.create({ inventory: inv._id, company: inv.company, productName: inv.productName, companyName: inv.companyName, type: 'IN', quantity: oldItem.quantity, previousQuantity: prev, newQuantity: inv.quantity, reason: `Edit reversal for ${sale.invoiceNumber}`, branchId: req.branchId || null });
+      }
+    }
+
+    // Build new items & calculate totals
+    const saleItems = []; let subtotal = 0;
+    for (const it of items) {
+      const inv = await Inventory.findById(it.inventory);
+      if (!inv) return res.status(404).json({ success: false, message: `Product not found: ${it.inventory}` });
+      if (Number(it.quantity) > inv.quantity) return res.status(400).json({ success: false, message: `Insufficient stock for ${inv.productName}. Available: ${inv.quantity}` });
+      const qty = Number(it.quantity);
+      const price = Number(it.salePricePerUnit) || inv.salePricePerUnit || inv.salePrice || 0;
+      const disc = Number(it.discountPerUnit) || 0;
+      const lineTotal = qty * (price - disc);
+      subtotal += qty * price;
+      saleItems.push({ inventory: inv._id, productName: inv.productName, packagingSize: inv.packagingSize || '', quantity: qty, unit: inv.unit, salePricePerUnit: price, discountPerUnit: disc, lineTotal });
+    }
+
+    // Deduct new stock
+    for (const it of saleItems) {
+      const inv = await Inventory.findById(it.inventory);
+      const prev = inv.quantity;
+      inv.quantity -= it.quantity;
+      await inv.save();
+      await StockLog.create({ inventory: inv._id, company: inv.company, productName: inv.productName, companyName: inv.companyName, type: 'OUT', quantity: it.quantity, previousQuantity: prev, newQuantity: inv.quantity, reason: `Edited sale ${sale.invoiceNumber}`, branchId: req.branchId || null });
+    }
+
+    const discount = Number(discountAmount) || 0;
+    const totalAmt = subtotal - discount;
+    let paid = 0, status = 'paid';
+    if (paymentMode === 'cash' || paymentMode === 'bank_transfer') { paid = totalAmt; status = 'paid'; }
+    else if (paymentMode === 'credit') { paid = 0; status = 'credit'; }
+    else if (paymentMode === 'partial') { paid = Math.min(Number(paidAmount) || 0, totalAmt); status = paid >= totalAmt ? 'paid' : 'partial'; }
+
+    // Update customer outstanding if customer exists
+    const oldUnpaid = Math.max(0, sale.totalAmount - sale.paidAmount);
+    const newUnpaid = Math.max(0, totalAmt - paid);
+
+    sale.customerName = customerName || sale.customerName;
+    sale.customerPhone = customerPhone !== undefined ? customerPhone : sale.customerPhone;
+    sale.items = saleItems;
+    sale.subtotal = subtotal;
+    sale.discountAmount = discount;
+    sale.totalAmount = totalAmt;
+    sale.paidAmount = paid;
+    sale.paymentMode = paymentMode;
+    sale.status = status;
+    sale.notes = notes !== undefined ? notes : sale.notes;
+    sale.payments = paid > 0 ? [{ amount: paid, mode: paymentMode === 'partial' ? 'cash' : paymentMode, reference: '', date: new Date() }] : [];
+    await sale.save();
+
+    if (sale.customer) {
+      const unpaidAgg = await Sale.aggregate([
+        { $match: { customer: sale.customer, status: { $in: ['credit', 'partial'] } } },
+        { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
+      ]);
+      await Customer.findByIdAndUpdate(sale.customer, { outstandingBalance: Math.max(0, unpaidAgg[0]?.total || 0) });
+    }
+
+    res.json({ success: true, message: 'Sale updated.', sale });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};
+
+// ── DELETE SALE ──
+exports.deleteSale = async (req, res) => {
+  try {
+    const sale = await Sale.findById(req.params.id);
+    if (!sale) return res.status(404).json({ success: false, message: 'Sale not found' });
+
+    // Restore stock for all items
+    for (const it of sale.items) {
+      const inv = await Inventory.findById(it.inventory);
+      if (inv) {
+        const prev = inv.quantity;
+        inv.quantity += (it.quantity - (it.returnedQuantity || 0));
+        await inv.save();
+        await StockLog.create({ inventory: inv._id, company: inv.company, productName: inv.productName, companyName: inv.companyName, type: 'IN', quantity: it.quantity - (it.returnedQuantity || 0), previousQuantity: prev, newQuantity: inv.quantity, reason: `Deleted sale ${sale.invoiceNumber}`, branchId: req.branchId || null });
+      }
+    }
+
+    // Update customer outstanding
+    if (sale.customer) {
+      const unpaid = Math.max(0, sale.totalAmount - sale.paidAmount);
+      if (unpaid > 0) {
+        await Customer.findByIdAndUpdate(sale.customer, { $inc: { outstandingBalance: -unpaid } });
+      }
+    }
+
+    // Add reversal cash book entry if there was a cash payment
+    if (sale.paidAmount > 0) {
+      await addCashEntry('sale', `Deleted sale ${sale.invoiceNumber}`, sale.paidAmount, 'out', sale.invoiceNumber, 'Sale', sale._id, req.branchId);
+    }
+
+    await Sale.findByIdAndDelete(req.params.id);
+
+    res.json({ success: true, message: 'Sale deleted.' });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+};
+
 // ── SALE RETURN ──
 exports.createReturn = async (req, res) => {
   try {

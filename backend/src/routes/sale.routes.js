@@ -5,6 +5,8 @@ router.use(protect);
 router.get('/', c.getSales);
 router.get('/:id', c.getSale);
 router.post('/', c.createSale);
+router.put('/:id', c.updateSale);
+router.delete('/:id', c.deleteSale);
 router.post('/:id/pay', c.recordPayment);
 router.post('/:id/return', c.createReturn);
 module.exports = router;
