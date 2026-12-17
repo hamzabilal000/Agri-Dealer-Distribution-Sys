@@ -1,74 +1,34 @@
-from pathlib import Path
-from typing import Any
-import warnings
+from __future__ import annotations
 
-import joblib
-import numpy as np
-from fastapi import FastAPI, HTTPException
+import json
+import os
+from contextlib import asynccontextmanager
+from typing import Any
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sklearn.exceptions import InconsistentVersionWarning
 
-warnings.filterwarnings("ignore", category=InconsistentVersionWarning)
+from agent import AgentContextState, CROP_TEXT_ALIASES, DISEASE_TEXT_ALIASES, run_agent_turn
+from agronomy_kb import DEFAULT_AGRONOMY_CATALOG, get_kb_entry, match_inventory_for_kb
+from dosage import UNIT_TO_ACRES, calculate_dosage
+from vision import vision_classifier
 
-BASE_DIR = Path(__file__).resolve().parent
-MODEL_DIR = BASE_DIR / "greenvault_model"
-MODEL_PATH = MODEL_DIR / "best_model.pkl"
-ENCODERS_PATH = MODEL_DIR / "label_encoders.pkl"
+load_dotenv()
 
-CROP_ALIASES = {
-    "gandum": "Wheat", "kanak": "Wheat", "wheat": "Wheat",
-    "kapas": "Cotton", "cotton": "Cotton",
-    "chawal": "Rice", "rice": "Rice", "dhaan": "Rice",
-    "makai": "Maize", "corn": "Maize", "maize": "Maize",
-}
 
-DISEASE_ALIASES = {
-    "zung": "Rust", "rust": "Rust",
-    "safed makhi": "Whitefly", "whitefly": "Whitefly", "white fly": "Whitefly",
-    "tela": "Aphid", "aphid": "Aphid",
-    "blight": "Blight", "jhulsa": "Blight",
-}
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    vision_classifier.load()
+    yield
 
-INPUT_KEY_ALIASES = {
-    "crop": ("crop", "crop_name", "target_crop", "Crop", "Crop Name"),
-    "disease": ("disease", "disease_name", "issue", "target_issue", "Disease", "Disease Name"),
-}
 
-OUTPUT_KEY_ALIASES = (
-    "product_name", "product", "recommended_product", "label", "target", "y", "Product Name",
+app = FastAPI(
+    title="Vehari Zarai Corp — Agri Vision & Agentic AI Service",
+    version="2.0.0",
+    lifespan=lifespan,
 )
-
-
-class PredictionRequest(BaseModel):
-    crop: str = Field(..., min_length=1)
-    disease: str = Field(..., min_length=1)
-    context: dict[str, Any] | None = None
-
-
-class PredictionResponse(BaseModel):
-    product_name: str
-    confidence: float | None = None
-    normalized_crop: str
-    normalized_disease: str
-
-
-def clean_text(value: str) -> str:
-    return " ".join(str(value).strip().split())
-
-
-def normalize_lookup(value: str, aliases: dict[str, str]) -> str:
-    cleaned = clean_text(value)
-    return aliases.get(cleaned.lower(), cleaned.title())
-
-
-def load_pickle(path: Path) -> Any:
-    if not path.exists():
-        raise RuntimeError(f"Required file not found: {path}")
-    return joblib.load(path)
-
-
-app = FastAPI(title="GreenVault ML Service", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -78,148 +38,213 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-model = None
-label_encoders = None
+
+class PredictionRequest(BaseModel):
+    crop: str = Field(..., min_length=1)
+    disease: str = Field(..., min_length=1)
+    area_value: float = 1.0
+    area_unit: str = "killa"
+    inventory_items: list[dict[str, Any]] | None = None
+    context: dict[str, Any] | None = None
 
 
-@app.on_event("startup")
-def startup() -> None:
-    global model, label_encoders
-    model = load_pickle(MODEL_PATH)
-    if hasattr(model, "n_jobs"):
-        model.n_jobs = 1
-    label_encoders = load_pickle(ENCODERS_PATH)
+class DiagnoseJsonRequest(BaseModel):
+    image_base64: str = Field(..., min_length=10)
+    area_value: float = 1.0
+    area_unit: str = "killa"
+    inventory_items: list[dict[str, Any]] | None = None
+
+
+class DosageRequest(BaseModel):
+    product_name: str = Field(..., min_length=1)
+    dose_per_acre_value: float = Field(..., ge=0)
+    dose_per_acre_unit: str = "ml"
+    packaging_size: str = "500ml"
+    sale_price_per_unit: float = 0.0
+    available_quantity: float | None = None
+    inventory_unit: str = "bottles"
+    area_value: float = 1.0
+    area_unit: str = "killa"
+    water_liters_per_acre: float = 100.0
+
+
+class AgentChatRequest(BaseModel):
+    message: str = ""
+    history: list[dict[str, str]] = Field(default_factory=list)
+    image_base64: str | None = None
+    area_value: float = 1.0
+    area_unit: str = "killa"
+    branch_name: str = "Active Branch"
+    user_name: str = "Shop Owner"
+    inventory_items: list[dict[str, Any]] = Field(default_factory=list)
+    customers: list[dict[str, Any]] = Field(default_factory=list)
+    companies: list[dict[str, Any]] = Field(default_factory=list)
+    dashboard_stats: dict[str, Any] = Field(default_factory=dict)
+    receivables: dict[str, Any] = Field(default_factory=dict)
+    payables_summary: dict[str, Any] = Field(default_factory=dict)
+    gemini_api_key: str | None = None
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok", "service": "greenvault-ml"}
-
-
-def encoder_dict():
-    if isinstance(label_encoders, dict):
-        return label_encoders
-    raise HTTPException(status_code=500, detail="label_encoders.pkl must contain a dictionary.")
-
-
-def find_encoder(keys):
-    encoders = encoder_dict()
-    lower_lookup = {str(key).lower(): key for key in encoders.keys()}
-    for key in keys:
-        actual_key = lower_lookup.get(key.lower())
-        if actual_key is not None:
-            return str(actual_key), encoders[actual_key]
-    return None, None
-
-
-def encode_value(encoder, value: str, label: str) -> int:
-    classes = [str(item) for item in getattr(encoder, "classes_", [])]
-    lower_to_class = {item.lower(): item for item in classes}
-    matched = lower_to_class.get(value.lower())
-    if matched is None:
-        allowed = ", ".join(classes[:12])
-        suffix = "..." if len(classes) > 12 else ""
-        raise HTTPException(status_code=400, detail=f'Unknown {label} "{value}". Known: {allowed}{suffix}')
-    return int(encoder.transform([matched])[0])
-
-
-def choose_default(field_name: str) -> str:
-    defaults = {
-        "category": "Fungicide", "region": "Punjab", "season": "Rabi",
-        "sales_channel": "Dealer", "source_confidence": "Verified", "stock_status": "Available",
+def health() -> dict[str, Any]:
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    gemini_configured = bool(api_key and api_key != "your_google_ai_studio_api_key")
+    return {
+        "status": "ok",
+        "service": "greenvault-agentic-ai",
+        "vision_loaded": vision_classifier.is_loaded,
+        "num_classes": len(vision_classifier.labels),
+        "metrics": vision_classifier.metrics,
+        "gemini_configured": gemini_configured,
+        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
     }
-    return defaults[field_name]
 
 
-def encode_feature(field_name: str, value: str) -> int:
-    _, encoder = find_encoder((field_name,))
-    if encoder is None:
-        raise HTTPException(status_code=500, detail=f'Missing encoder for "{field_name}".')
-    return encode_value(encoder, value, field_name)
+@app.get("/model-info")
+def model_info() -> dict[str, Any]:
+    if not vision_classifier.is_loaded:
+        raise HTTPException(status_code=503, detail="Vision model not loaded yet.")
+    grouped = vision_classifier.grouped_catalog()
+    return {
+        "success": True,
+        "metrics": vision_classifier.metrics,
+        "num_classes": len(vision_classifier.labels),
+        "num_crops": len(grouped),
+        "crops": grouped,
+        "supported_land_units": ["killa", "acre", "kanal", "marla", "murabba", "bigha", "hectare"],
+    }
 
 
-def numeric_value(context, field_name: str, default: float) -> float:
-    value = context.get(field_name, default)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
+@app.get("/catalog-seed-template")
+def catalog_seed_template() -> dict[str, Any]:
+    return {"success": True, "products": DEFAULT_AGRONOMY_CATALOG}
 
 
-def build_feature_vector(crop: str, disease: str, context):
-    context = context or {}
-    if getattr(model, "n_features_in_", None) == 2:
-        crop_key, crop_encoder = find_encoder(INPUT_KEY_ALIASES["crop"])
-        disease_key, disease_encoder = find_encoder(INPUT_KEY_ALIASES["disease"])
-        if crop_encoder is None or disease_encoder is None:
-            available = ", ".join(map(str, encoder_dict().keys()))
-            raise HTTPException(status_code=500, detail=f"Could not find encoders. Available: {available}")
-        return np.array([[
-            encode_value(crop_encoder, crop, crop_key or "crop"),
-            encode_value(disease_encoder, disease, disease_key or "disease"),
-        ]])
-
-    category = clean_text(str(context.get("category") or choose_default("category")))
-    region = clean_text(str(context.get("region") or choose_default("region")))
-    season = clean_text(str(context.get("season") or choose_default("season")))
-    sales_channel = clean_text(str(context.get("sales_channel") or choose_default("sales_channel")))
-    source_confidence = clean_text(str(context.get("source_confidence") or choose_default("source_confidence")))
-    stock_status = clean_text(str(context.get("stock_status") or choose_default("stock_status")))
-
-    features = [
-        encode_feature("target_crop", crop),
-        encode_feature("target_issue", disease),
-        encode_feature("category", category),
-        encode_feature("region", region),
-        encode_feature("season", season),
-        encode_feature("sales_channel", sales_channel),
-        encode_feature("source_confidence", source_confidence),
-        encode_feature("stock_status", stock_status),
-        numeric_value(context, "avg_price_pkr", 0),
-        numeric_value(context, "margin_percent", 0),
-        numeric_value(context, "record_id", 0),
-    ]
-    expected = getattr(model, "n_features_in_", len(features))
-    if expected != len(features):
-        raise HTTPException(status_code=500, detail=f"Model expects {expected} features, built {len(features)}.")
-    return np.array([features])
-
-
-def decode_prediction(raw_prediction):
-    val = raw_prediction[0] if isinstance(raw_prediction, (list, tuple, np.ndarray)) else raw_prediction
-    if isinstance(val, np.generic):
-        val = val.item()
-    if isinstance(val, str):
-        return val
-    output_key, output_encoder = find_encoder(OUTPUT_KEY_ALIASES)
-    if output_encoder is None:
-        input_keys = {a.lower() for aliases in INPUT_KEY_ALIASES.values() for a in aliases}
-        candidates = [enc for key, enc in encoder_dict().items() if str(key).lower() not in input_keys and hasattr(enc, "inverse_transform")]
-        output_encoder = candidates[0] if candidates else None
-    if output_encoder is None:
-        return str(val)
-    return str(output_encoder.inverse_transform([int(val)])[0])
-
-
-def prediction_confidence(features):
-    if not hasattr(model, "predict_proba"):
-        return None
-    probs = model.predict_proba(features)
-    return round(float(np.max(probs)), 4)
-
-
-@app.post("/predict", response_model=PredictionResponse)
-def predict(payload: PredictionRequest):
-    if model is None or label_encoders is None:
-        raise HTTPException(status_code=503, detail="Model is still loading.")
-    crop = normalize_lookup(payload.crop, CROP_ALIASES)
-    disease = normalize_lookup(payload.disease, DISEASE_ALIASES)
-    features = build_feature_vector(crop, disease, payload.context)
-    raw = model.predict(features)
-    product_name = decode_prediction(raw)
-    return PredictionResponse(
-        product_name=product_name,
-        confidence=prediction_confidence(features),
-        normalized_crop=crop,
-        normalized_disease=disease,
+@app.post("/predict")
+def predict_crop_disease(payload: PredictionRequest) -> dict[str, Any]:
+    crop_clean = CROP_TEXT_ALIASES.get(payload.crop.strip().lower(), payload.crop.strip().title())
+    dis_clean = DISEASE_TEXT_ALIASES.get(payload.disease.strip().lower(), payload.disease.strip().title())
+    kb = get_kb_entry(crop_clean, dis_clean)
+    stock_matches = match_inventory_for_kb(
+        kb,
+        payload.inventory_items or [],
+        area_value=payload.area_value,
+        area_unit=payload.area_unit,
     )
+    best = stock_matches.get("best_in_stock")
+    primary_brand = best["product_name"] if best else (kb.get("recommended_brands_pk") or ["Confidor 20% SL"])[0]
+    return {
+        "product_name": primary_brand,
+        "confidence": 0.95 if best else 0.85,
+        "normalized_crop": crop_clean,
+        "normalized_disease": dis_clean,
+        "agronomy": kb,
+        "stock_matches": stock_matches,
+    }
+
+
+@app.post("/diagnose")
+async def diagnose_upload(
+    file: UploadFile = File(...),
+    area_value: float = Form(1.0),
+    area_unit: str = Form("killa"),
+    inventory_json: str = Form("[]"),
+) -> dict[str, Any]:
+    if not vision_classifier.is_loaded:
+        raise HTTPException(status_code=503, detail="Vision model is still loading.")
+
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+
+    try:
+        inventory_items = json.loads(inventory_json) if inventory_json else []
+    except json.JSONDecodeError:
+        inventory_items = []
+
+    vision_res = vision_classifier.predict_bytes(image_bytes, top_k=5)
+    top1 = vision_res["top_prediction"]
+    kb = get_kb_entry(top1["raw_label"])
+    stock_matches = match_inventory_for_kb(
+        kb,
+        inventory_items,
+        area_value=area_value,
+        area_unit=area_unit,
+    )
+    return {
+        "success": True,
+        "vision": vision_res,
+        "agronomy": kb,
+        "stock_matches": stock_matches,
+    }
+
+
+@app.post("/diagnose-base64")
+def diagnose_base64(payload: DiagnoseJsonRequest) -> dict[str, Any]:
+    if not vision_classifier.is_loaded:
+        raise HTTPException(status_code=503, detail="Vision model is still loading.")
+    try:
+        vision_res = vision_classifier.predict_base64(payload.image_base64, top_k=5)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image data: {exc}") from exc
+
+    top1 = vision_res["top_prediction"]
+    kb = get_kb_entry(top1["raw_label"])
+    stock_matches = match_inventory_for_kb(
+        kb,
+        payload.inventory_items or [],
+        area_value=payload.area_value,
+        area_unit=payload.area_unit,
+    )
+    return {
+        "success": True,
+        "vision": vision_res,
+        "agronomy": kb,
+        "stock_matches": stock_matches,
+    }
+
+
+@app.post("/calculate-dosage")
+def calculate_dosage_endpoint(payload: DosageRequest) -> dict[str, Any]:
+    if payload.area_unit.strip().lower() not in UNIT_TO_ACRES:
+        raise HTTPException(status_code=400, detail=f"Unsupported land unit: {payload.area_unit}")
+    result = calculate_dosage(
+        product_name=payload.product_name,
+        dose_per_acre_value=payload.dose_per_acre_value,
+        dose_per_acre_unit=payload.dose_per_acre_unit,
+        packaging_size=payload.packaging_size,
+        sale_price_per_unit=payload.sale_price_per_unit,
+        available_quantity=payload.available_quantity,
+        inventory_unit=payload.inventory_unit,
+        area_value=payload.area_value,
+        area_unit=payload.area_unit,
+        water_liters_per_acre=payload.water_liters_per_acre,
+    )
+    return {"success": True, "dosage": result}
+
+
+@app.post("/agent/chat")
+def agent_chat(payload: AgentChatRequest) -> dict[str, Any]:
+    if not payload.message.strip() and not payload.image_base64:
+        raise HTTPException(status_code=400, detail="Provide a message or attach a crop image.")
+
+    ctx = AgentContextState(
+        inventory=payload.inventory_items,
+        customers=payload.customers,
+        companies=payload.companies,
+        dashboard_stats=payload.dashboard_stats,
+        receivables=payload.receivables,
+        payables_summary=payload.payables_summary,
+        image_base64=payload.image_base64,
+        area_value=payload.area_value,
+        area_unit=payload.area_unit,
+        branch_name=payload.branch_name,
+        user_name=payload.user_name,
+    )
+    result = run_agent_turn(
+        message=payload.message,
+        ctx=ctx,
+        history=payload.history,
+        gemini_api_key=payload.gemini_api_key,
+    )
+    return {"success": True, **result}

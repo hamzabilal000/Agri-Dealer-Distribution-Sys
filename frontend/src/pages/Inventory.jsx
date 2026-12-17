@@ -5,7 +5,7 @@ import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlinePencil, HiOutlineTrash, HiOutlineX, HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineAdjustments } from 'react-icons/hi'
 
-const emptyForm = { company:'', productName:'', productType:'', packagingSize:'', packagingForm:'', chemicalType:'', batchNumber:'', manufactureDate:'', expiryDate:'', purchasePricePerUnit:'', salePricePerUnit:'', quantity:'', unit:'pcs', lowStockThreshold:'10', purchaseMode:'debit', notes:'' }
+const emptyForm = { company:'', productName:'', productType:'', packagingSize:'', packagingForm:'', chemicalType:'', activeIngredient:'', targetCrops:'', targetIssues:'', dosePerAcreValue:'', dosePerAcreUnit:'', applicationMethod:'', safetyNotes:'', batchNumber:'', manufactureDate:'', expiryDate:'', purchasePricePerUnit:'', salePricePerUnit:'', quantity:'', unit:'pcs', lowStockThreshold:'10', purchaseMode:'debit', notes:'' }
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 
@@ -53,7 +53,21 @@ export default function Inventory() {
     if (!form.company || !form.productName || !form.purchasePricePerUnit || !form.salePricePerUnit || !form.quantity) return toast.error('Fill all required fields')
     setSaving(true)
     try {
-      const payload = { ...form, purchasePricePerUnit: ppUnit, salePricePerUnit: spUnit, purchasePrice: totalPurchase, salePrice: totalSale, quantity: qty, lowStockThreshold: Number(form.lowStockThreshold) || 10 }
+      const splitList = (val) => Array.isArray(val) ? val : String(val || '').split(',').map(s => s.trim()).filter(Boolean)
+      const payload = {
+        ...form,
+        activeIngredient: form.activeIngredient || form.chemicalType || '',
+        targetCrops: splitList(form.targetCrops),
+        targetIssues: splitList(form.targetIssues),
+        dosePerAcreValue: Number(form.dosePerAcreValue) || 0,
+        dosePerAcreUnit: form.dosePerAcreUnit || '',
+        purchasePricePerUnit: ppUnit,
+        salePricePerUnit: spUnit,
+        purchasePrice: totalPurchase,
+        salePrice: totalSale,
+        quantity: qty,
+        lowStockThreshold: Number(form.lowStockThreshold) || 10,
+      }
       if (editing) { await api.put(`/inventory/${editing}`, payload); toast.success('Item updated') }
       else { await api.post('/inventory', payload); toast.success('Item added') }
       setShowModal(false); setForm(emptyForm); setEditing(null); fetchInventory()
@@ -62,7 +76,31 @@ export default function Inventory() {
   }
 
   const handleEdit = (item) => {
-    setForm({ company: item.company?._id || item.company, productName: item.productName, productType: item.productType||'', packagingSize: item.packagingSize||'', packagingForm: item.packagingForm||'', chemicalType: item.chemicalType||'', batchNumber: item.batchNumber||'', manufactureDate: item.manufactureDate ? item.manufactureDate.split('T')[0] : '', expiryDate: item.expiryDate ? item.expiryDate.split('T')[0] : '', purchasePricePerUnit: item.purchasePricePerUnit || item.purchasePrice || '', salePricePerUnit: item.salePricePerUnit || item.salePrice || '', quantity: item.quantity, unit: item.unit, lowStockThreshold: item.lowStockThreshold, purchaseMode: item.purchaseMode||'debit', notes: item.notes||'' })
+    setForm({
+      company: item.company?._id || item.company,
+      productName: item.productName,
+      productType: item.productType||'',
+      packagingSize: item.packagingSize||'',
+      packagingForm: item.packagingForm||'',
+      chemicalType: item.chemicalType||'',
+      activeIngredient: item.activeIngredient || item.chemicalType || '',
+      targetCrops: Array.isArray(item.targetCrops) ? item.targetCrops.join(', ') : '',
+      targetIssues: Array.isArray(item.targetIssues) ? item.targetIssues.join(', ') : '',
+      dosePerAcreValue: item.dosePerAcreValue || '',
+      dosePerAcreUnit: item.dosePerAcreUnit || '',
+      applicationMethod: item.applicationMethod || '',
+      safetyNotes: item.safetyNotes || '',
+      batchNumber: item.batchNumber||'',
+      manufactureDate: item.manufactureDate ? item.manufactureDate.split('T')[0] : '',
+      expiryDate: item.expiryDate ? item.expiryDate.split('T')[0] : '',
+      purchasePricePerUnit: item.purchasePricePerUnit || item.purchasePrice || '',
+      salePricePerUnit: item.salePricePerUnit || item.salePrice || '',
+      quantity: item.quantity,
+      unit: item.unit,
+      lowStockThreshold: item.lowStockThreshold,
+      purchaseMode: item.purchaseMode||'debit',
+      notes: item.notes||'',
+    })
     setEditing(item._id); setShowModal(true)
   }
 
@@ -194,6 +232,25 @@ export default function Inventory() {
               <div><label className="block text-xs font-semibold mb-1.5">Low Stock Alert</label><input type="number" min="0" value={form.lowStockThreshold} onChange={e => setForm({...form, lowStockThreshold: e.target.value})} className={inp} /></div>
               <div><label className="block text-xs font-semibold mb-1.5">Purchase Mode</label><select value={form.purchaseMode} onChange={e => setForm({...form, purchaseMode: e.target.value})} className={inp}><option value="debit">Cash (Debit)</option><option value="credit">Credit</option><option value="both">Both</option></select></div>
               <div><label className="block text-xs font-semibold mb-1.5">Notes</label><input value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className={inp} placeholder="Optional" /></div>
+            </div>
+
+            {/* Section 6: Agronomy & AI Dosage (Optional) */}
+            <div className="bg-gv-bg/60 border border-gv-border rounded-xl p-4 space-y-4">
+              <h3 className="text-xs font-bold text-gv-primary uppercase tracking-wider flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-gv-accent text-white flex items-center justify-center text-[10px] font-black">5</span>
+                Agronomy &amp; AI Dosage <span className="font-normal normal-case text-gv-muted">— Powers AI recommendations &amp; killa/acre math</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><label className="block text-xs font-semibold mb-1.5">Active Ingredient</label><input value={form.activeIngredient} onChange={e => setForm({...form, activeIngredient: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. Imidacloprid 20% SL" /></div>
+                <div><label className="block text-xs font-semibold mb-1.5">Dose / Acre (Killa)</label><input type="number" min="0" step="0.1" value={form.dosePerAcreValue} onChange={e => setForm({...form, dosePerAcreValue: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. 250" /></div>
+                <div><label className="block text-xs font-semibold mb-1.5">Dose Unit</label><select value={form.dosePerAcreUnit} onChange={e => setForm({...form, dosePerAcreUnit: e.target.value})} className={inp + " !bg-white"}><option value="">Select Unit</option>{['ml','grams','ltr','kg','bags','packets'].map(u => <option key={u} value={u}>{u}</option>)}</select></div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div><label className="block text-xs font-semibold mb-1.5">Target Crops (comma-separated)</label><input value={form.targetCrops} onChange={e => setForm({...form, targetCrops: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. Cotton, Wheat, Chili, Rice" /></div>
+                <div><label className="block text-xs font-semibold mb-1.5">Target Diseases / Pests (comma-separated)</label><input value={form.targetIssues} onChange={e => setForm({...form, targetIssues: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. Whitefly, Aphid, Yellow Rust" /></div>
+                <div><label className="block text-xs font-semibold mb-1.5">Application Method</label><input value={form.applicationMethod} onChange={e => setForm({...form, applicationMethod: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. Foliar spray in 100L water/acre" /></div>
+                <div><label className="block text-xs font-semibold mb-1.5">Safety &amp; PHI Notes</label><input value={form.safetyNotes} onChange={e => setForm({...form, safetyNotes: e.target.value})} className={inp + " !bg-white"} placeholder="e.g. Wear mask; PHI 14 days" /></div>
+              </div>
             </div>
 
             {form.purchaseMode !== 'debit' && <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">⚠️ Credit purchase will create a payable record against the selected company.</div>}

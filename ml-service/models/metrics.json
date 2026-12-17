@@ -1,0 +1,6 @@
+{
+  "num_classes": 144,
+  "imgsz": 256,
+  "top1_accuracy": 0.94879,
+  "top5_accuracy": 0.99718
+}

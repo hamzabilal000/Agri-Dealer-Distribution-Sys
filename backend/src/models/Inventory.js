@@ -45,6 +45,40 @@ const inventorySchema = new mongoose.Schema(
       default: '',
       index: true,
     },
+    activeIngredient: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    targetCrops: {
+      type: [String],
+      default: [],
+    },
+    targetIssues: {
+      type: [String],
+      default: [],
+    },
+    dosePerAcreValue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    dosePerAcreUnit: {
+      type: String,
+      enum: ['ml', 'grams', 'ltr', 'kg', 'bags', 'packets', ''],
+      default: '',
+    },
+    applicationMethod: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    safetyNotes: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     batchNumber: {
       type: String,
       trim: true,
@@ -141,6 +175,6 @@ inventorySchema.set('toJSON', { virtuals: true });
 inventorySchema.set('toObject', { virtuals: true });
 
 // Text index
-inventorySchema.index({ productName: 'text', chemicalType: 'text', companyName: 'text' });
+inventorySchema.index({ productName: 'text', chemicalType: 'text', activeIngredient: 'text', companyName: 'text' });
 
 module.exports = mongoose.model('Inventory', inventorySchema);
