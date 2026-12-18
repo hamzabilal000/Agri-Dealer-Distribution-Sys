@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import api from '../services/api.js'
 import toast from 'react-hot-toast'
-import Modal from '../components/Modal.jsx'
 import {
   HiOutlineLightningBolt,
   HiOutlineBeaker,
@@ -14,7 +13,6 @@ import {
   HiOutlinePhotograph,
   HiOutlineCalculator,
   HiOutlineRefresh,
-  HiOutlineKey,
   HiOutlineExclamation,
   HiOutlineShieldCheck,
   HiOutlineChatAlt2,
@@ -69,11 +67,6 @@ export default function AIPrediction() {
   const [modelInfo, setModelInfo] = useState(null)
   const [loadingInfo, setLoadingInfo] = useState(true)
   const [seeding, setSeeding] = useState(false)
-
-  // Gemini API Key modal state (optional client override if .env not set on server)
-  const [showKeyModal, setShowKeyModal] = useState(false)
-  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('gv_gemini_api_key') || '')
-  const [keyInput, setKeyInput] = useState(() => localStorage.getItem('gv_gemini_api_key') || '')
 
   // Shared land area selector
   const [areaValue, setAreaValue] = useState('1')
@@ -160,16 +153,6 @@ export default function AIPrediction() {
     }
   }
 
-  const handleSaveGeminiKey = (e) => {
-    e.preventDefault()
-    const clean = keyInput.trim()
-    if (clean) localStorage.setItem('gv_gemini_api_key', clean)
-    else localStorage.removeItem('gv_gemini_api_key')
-    setGeminiKey(clean)
-    setShowKeyModal(false)
-    toast.success(clean ? 'Gemini 2.5 Flash API key saved for this browser' : 'Cleared custom browser API key')
-  }
-
   // ── CHAT HANDLERS ───────────────────────────────────────────────────────────
   const handleChatFileChange = async (e) => {
     const file = e.target.files?.[0]
@@ -216,7 +199,6 @@ export default function AIPrediction() {
         imageBase64: attachedImg || null,
         areaValue: Number(areaValue) || 1,
         areaUnit,
-        geminiApiKey: geminiKey || undefined,
       })
 
       setMessages((prev) => [
@@ -364,15 +346,15 @@ export default function AIPrediction() {
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                  geminiKey || modelInfo?.gemini_configured
+                  modelInfo?.gemini_configured
                     ? 'bg-emerald-400/25 text-white border border-white/25'
                     : 'bg-amber-400/25 text-amber-100 border border-amber-200/30'
                 }`}
               >
                 <HiOutlineLightningBolt className="w-3.5 h-3.5" />
-                {geminiKey || modelInfo?.gemini_configured
-                  ? `Brain: ${modelInfo?.gemini_model || 'gemini-2.5-flash'} Active`
-                  : 'Brain: Local Agent Mode (Add Gemini Key for LLM)'}
+                {modelInfo?.gemini_configured
+                  ? `Brain: ${modelInfo?.gemini_model || 'gemini-3.5-flash-lite'} Active`
+                  : 'Brain: Local Agronomy Engine'}
               </span>
               {!loadingInfo && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/20 text-xs font-semibold">
@@ -397,13 +379,6 @@ export default function AIPrediction() {
             >
               <HiOutlinePlus className="w-4 h-4" />
               {seeding ? 'Seeding Stock...' : 'Seed Sample Pesticides'}
-            </button>
-            <button
-              onClick={() => setShowKeyModal(true)}
-              className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs border border-white/25 transition flex items-center gap-1.5"
-            >
-              <HiOutlineKey className="w-4 h-4" />
-              Gemini API Key
             </button>
             <button
               onClick={loadModelInfo}
@@ -638,6 +613,67 @@ export default function AIPrediction() {
                     </div>
                   )}
 
+                  {/* General Chemical & Agronomy Prescription Card (shown whether branch stock is present or empty) */}
+                  {m.recommendations?.general_prescription && (
+                    <div className="mt-2.5 max-w-[92%] sm:max-w-[85%] w-full bg-white rounded-2xl border border-teal-200 p-4 shadow-sm space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider text-teal-800 flex items-center gap-1.5">
+                          <HiOutlineSparkles className="w-4 h-4 text-teal-600" />
+                          Agronomy & Chemical Prescription ({m.recommendations.general_prescription.crop} — {m.recommendations.general_prescription.condition})
+                        </h4>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                            m.recommendations.has_live_stock_match
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {m.recommendations.has_live_stock_match ? 'In-Stock + General Guide' : 'Out of Stock — General Prescription'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-teal-50/50 rounded-xl p-3 border border-teal-100">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-gv-muted block">Recommended Active Chemicals</span>
+                          <span className="font-bold text-gv-text">
+                            {(m.recommendations.general_prescription.recommended_active_ingredients || []).join(', ')}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-gv-muted block">Market Formulations (PK)</span>
+                          <span className="font-semibold text-gv-text">
+                            {(m.recommendations.general_prescription.market_reference_brands_pk || []).join(', ')}
+                          </span>
+                        </div>
+                        {m.recommendations.general_prescription.reference_dosage_for_land && (
+                          <div className="sm:col-span-2 pt-1 border-t border-teal-100">
+                            <span className="text-[10px] font-bold uppercase text-gv-muted block">
+                              Standard Reference Dose ({m.recommendations.general_prescription.reference_dosage_for_land.input_area_value}{' '}
+                              {m.recommendations.general_prescription.reference_dosage_for_land.input_area_unit})
+                            </span>
+                            <span className="font-bold text-teal-900">
+                              {m.recommendations.general_prescription.reference_dosage_for_land.total_chemical_needed} of{' '}
+                              {m.recommendations.general_prescription.reference_dosage_for_land.primary_chemical} (
+                              {m.recommendations.general_prescription.reference_dosage_for_land.dose_per_acre}) in{' '}
+                              {m.recommendations.general_prescription.reference_dosage_for_land.water_liters_required}L water
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {m.recommendations.general_prescription.application_and_cultural_care && (
+                        <p className="text-[11px] text-gv-text leading-relaxed">
+                          <strong>Field & Spray Prescription:</strong> {m.recommendations.general_prescription.application_and_cultural_care}
+                        </p>
+                      )}
+                      {m.recommendations.general_prescription.safety_and_phi && (
+                        <p className="text-[11px] text-amber-800 leading-relaxed">
+                          <strong>Safety / Pre-Harvest:</strong> {m.recommendations.general_prescription.safety_and_phi}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Standalone Dosage Card if dosage_calculation exists without recommendations list */}
                   {m.dosage && !m.recommendations?.in_stock_alternatives?.length && (
                     <div className="mt-2.5 max-w-[92%] sm:max-w-[85%] w-full bg-white rounded-2xl border border-gv-border p-4 shadow-sm text-xs">
@@ -763,7 +799,7 @@ export default function AIPrediction() {
                     }
                   }}
                   placeholder="Ask in English, Roman Urdu, or Urdu (e.g. 'Is pattay ko kya masla hai? 4 killay ki dawai batao')..."
-                  className="flex-1 px-4 py-3 rounded-xl border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30 focus:border-gv-accent"
+                  className="flex-1 min-w-0 px-4 py-3 rounded-xl border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30 focus:border-gv-accent"
                 />
                 <button
                   type="button"
@@ -817,21 +853,21 @@ export default function AIPrediction() {
                 )}
               </div>
 
-              <div className="bg-gv-bg/50 rounded-xl p-4 space-y-3 border border-gv-border">
+              <div className="bg-gv-bg/50 rounded-xl p-4 space-y-3 border border-gv-border overflow-hidden">
                 <label className="block text-xs font-bold text-gv-text">Farm Land Area for Dosage Math</label>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
                   <input
                     type="number"
                     min="0.1"
                     step="0.5"
                     value={areaValue}
                     onChange={(e) => setAreaValue(e.target.value)}
-                    className="w-28 px-3 py-2.5 rounded-xl border border-gv-border bg-white text-sm font-bold"
+                    className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-gv-border bg-white text-sm font-bold focus:outline-none focus:ring-2 focus:ring-gv-accent/30 focus:border-gv-accent"
                   />
                   <select
                     value={areaUnit}
                     onChange={(e) => setAreaUnit(e.target.value)}
-                    className="flex-1 px-3 py-2.5 rounded-xl border border-gv-border bg-white text-sm font-semibold"
+                    className="w-full min-w-0 truncate px-3 py-2.5 rounded-xl border border-gv-border bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-gv-accent/30 focus:border-gv-accent"
                   >
                     {LAND_UNITS.map((u) => (
                       <option key={u.value} value={u.value}>{u.label}</option>
@@ -983,46 +1019,6 @@ export default function AIPrediction() {
           </div>
         </div>
       )}
-
-      {/* Optional Gemini API Key Modal */}
-      <Modal open={showKeyModal} onClose={() => setShowKeyModal(false)} size="md">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <HiOutlineKey className="w-5 h-5 text-gv-accent" />
-            Google AI Studio (Gemini 2.5 Flash) Key
-          </h2>
-          <button onClick={() => setShowKeyModal(false)} className="p-2 rounded-lg hover:bg-gv-bg">
-            <HiOutlineX className="w-5 h-5" />
-          </button>
-        </div>
-        <form onSubmit={handleSaveGeminiKey} className="p-6 space-y-4">
-          <p className="text-xs text-gv-muted leading-relaxed">
-            Paste your free API key from <strong>aistudio.google.com</strong> (stored only in your browser or set <code>GEMINI_API_KEY</code> in <code>ml-service/.env</code>). Without a key, the agent still runs ONNX vision, live stock matching, killa/acre dosage math, and shop operations using its built-in engine.
-          </p>
-          <input
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            placeholder="AIzaSy..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-gv-border bg-gv-bg/30 text-sm"
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowKeyModal(false)}
-              className="px-4 py-2 rounded-xl border border-gv-border text-xs font-semibold"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-xl bg-gv-primary text-white text-xs font-bold"
-            >
-              Save API Key
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   )
 }

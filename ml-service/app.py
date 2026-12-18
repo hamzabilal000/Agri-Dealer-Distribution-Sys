@@ -96,7 +96,7 @@ def health() -> dict[str, Any]:
         "num_classes": len(vision_classifier.labels),
         "metrics": vision_classifier.metrics,
         "gemini_configured": gemini_configured,
-        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
     }
 
 

@@ -33,6 +33,18 @@ CROP_TEXT_ALIASES = {
     "squash": "Squash", "kaddu": "Squash",
     "soybean": "Soybean",
     "bell pepper": "Bell Pepper", "shimla mirch": "Bell Pepper",
+    "palak": "Spinach (Palak)", "spinach": "Spinach (Palak)", "پالک": "Spinach (Palak)",
+    "saag": "Mustard Greens (Saag)", "sarson": "Mustard", "canola": "Canola",
+    "bhindi": "Okra (Bhindi)", "okra": "Okra (Bhindi)", "ladyfinger": "Okra (Bhindi)",
+    "baingan": "Eggplant (Baingan)", "brinjal": "Eggplant (Baingan)", "eggplant": "Eggplant (Baingan)",
+    "karela": "Bitter Gourd (Karela)", "kheera": "Cucumber (Kheera)", "cucumber": "Cucumber (Kheera)",
+    "tinda": "Tinda Gourd", "tori": "Ridge Gourd", "lauki": "Bottle Gourd",
+    "lehsan": "Garlic (Lehsan)", "garlic": "Garlic (Lehsan)", "adrak": "Ginger (Adrak)", "ginger": "Ginger (Adrak)",
+    "dhania": "Coriander (Dhania)", "podina": "Mint (Podina)", "methi": "Fenugreek (Methi)",
+    "chana": "Chickpea (Chana)", "gram": "Chickpea (Chana)", "moong": "Mung Bean", "masoor": "Lentil", "mash": "Black Gram",
+    "tarbooz": "Watermelon", "watermelon": "Watermelon", "kharbooza": "Melon", "melon": "Melon",
+    "amrood": "Guava", "guava": "Guava", "anar": "Pomegranate", "khajoor": "Date Palm",
+    "barseem": "Berseem Fodder", "berseem": "Berseem Fodder", "lusern": "Lucerne Fodder", "jowar": "Sorghum", "bajra": "Millet",
 }
 
 DISEASE_TEXT_ALIASES = {
@@ -58,15 +70,23 @@ DISEASE_TEXT_ALIASES = {
     "downy mildew": "Downy Mildew", "powdery mildew": "Powdery Mildew",
     "bacterial blight": "Bacterial Blight", "bacterial leaf blight": "Bacterial Leaf Blight",
     "canker": "Canker", "anthracnose": "Anthracnose", "fusarium wilt": "Fusarium Wilt",
+    "wilt": "Fusarium Wilt & Root Rot", "root rot": "Root Rot & Damping-Off", "damping off": "Root Rot & Damping-Off",
+    "sukhi ja rhi": "Root Rot & Wilt (Drying)", "sukhi ja rahi": "Root Rot & Wilt (Drying)",
+    "sookh rahi": "Root Rot & Wilt (Drying)", "sookh rhi": "Root Rot & Wilt (Drying)",
+    "sukhi": "Root Rot & Wilt (Drying)", "sookh": "Root Rot & Wilt (Drying)", "sukha": "Root Rot & Wilt (Drying)",
+    "murjha": "Fusarium Wilt & Root Rot", "ukhera": "Fusarium Wilt & Root Rot", "jar galan": "Root Rot & Damping-Off",
+    "galan": "Root Rot & Damping-Off", "سوکھ": "Root Rot & Wilt (Drying)", "مرجھا": "Fusarium Wilt & Root Rot",
     "red rot": "Red Rot", "ratta rog": "Red Rot", "smut": "Smut", "flag smut": "Flag Smut", "kangiari": "Smut",
-    "purple blotch": "Purple Blotch", "scab": "Scab", "leaf spot": "Leaf Spot",
-    "herbicide damage": "Herbicide Damage", "nutrition deficiency": "Nutrition Deficiency", "yellowing": "Yellowing",
+    "purple blotch": "Purple Blotch", "scab": "Scab", "leaf spot": "Leaf Spot", "dhabbe": "Leaf Spot", "dhabbay": "Leaf Spot",
+    "deemak": "Termite (Root Pest)", "termite": "Termite (Root Pest)",
+    "herbicide damage": "Herbicide Damage", "nutrition deficiency": "Nutrition Deficiency",
+    "yellowing": "Yellowing", "peela": "Yellowing", "peeli": "Yellowing",
 }
 
 
 def extract_area_from_text(text: str, default_val: float = 1.0, default_unit: str = "killa") -> tuple[float, str]:
     pattern = re.search(
-        r"(\d+(?:\.\d+)?)\s*(killay|killas|killa|kilay|kila|qillas|qilla|qila|acres|acre|ac|kanals|kanal|marlas|marla|murabbas|murabba|muraba|bighas|bigha|hectares|hectare|ha|ایکڑ|کنال|مرلہ|مربع)\b",
+        r"(\d+(?:\.\d+)?)\s*(killay|killey|kille|killas|killa|kilay|kila|qilley|qilay|qillas|qilla|qila|acres|acre|ac|kanals|kanal|marlas|marla|murabbas|murabba|muraba|bighas|bigha|hectares|hectare|ha|ایکڑ|کنال|مرلہ|مربع|قلعہ|کلہ)\b",
         text or "",
         flags=re.IGNORECASE,
     )
@@ -197,8 +217,11 @@ def build_tools(ctx: AgentContextState) -> dict[str, Any]:
         av = area_value if area_value and area_value > 0 else ctx.area_value
         au = area_unit or ctx.area_unit
 
-        crop_norm = CROP_TEXT_ALIASES.get(crop.strip().lower(), crop.strip().title())
-        dis_norm = DISEASE_TEXT_ALIASES.get(disease_or_pest.strip().lower(), disease_or_pest.strip().title())
+        crop_raw = crop.strip().lower()
+        dis_raw = disease_or_pest.strip().lower()
+        sub_crop, sub_dis = extract_crop_and_disease_from_text(f"{crop} {disease_or_pest}")
+        crop_norm = CROP_TEXT_ALIASES.get(crop_raw) or sub_crop or crop.strip().title()
+        dis_norm = DISEASE_TEXT_ALIASES.get(dis_raw) or sub_dis or disease_or_pest.strip().title()
         kb = get_kb_entry(crop_norm, dis_norm)
         stock_matches = match_inventory_for_kb(kb, ctx.inventory, area_value=av, area_unit=au)
 
@@ -630,6 +653,8 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
             f"- **Problem:** {kb['problem_summary']}",
             f"- **Urdu:** {kb['urdu_summary']}",
         ]
+        gp = res["stock_matches"].get("general_prescription") or {}
+        ref_d = gp.get("reference_dosage_for_land") or {}
         if best:
             d = best["dosage"]
             lines.extend([
@@ -639,8 +664,16 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
             ])
         else:
             lines.append(
-                f"- **Recommended Chemicals:** {', '.join(kb['recommended_active_ingredients'])} ({', '.join(kb['recommended_brands_pk'])}) — currently not matched in active branch stock."
+                "- **Live Branch Stock Status:** No exact matching medicine is currently in active branch stock."
             )
+        lines.extend([
+            f"\n### 💊 Agronomy & Chemical Prescription ({ref_d.get('input_area_value', area_val):g} {ref_d.get('input_area_unit', area_unit)})",
+            f"- **Recommended Active Chemicals:** {', '.join(kb['recommended_active_ingredients'])}",
+            f"- **Market Formulations (PK):** {', '.join(kb['recommended_brands_pk'])}",
+            f"- **Standard Dose for {ref_d.get('input_area_value', area_val):g} {ref_d.get('input_area_unit', area_unit)}:** `{ref_d.get('total_chemical_needed', '')}` ({ref_d.get('dose_per_acre', '')}) in **{ref_d.get('water_liters_required', 100):g}L water**",
+            f"- **Application & Field Care:** {kb.get('application_method')}",
+            f"- **Safety / Pre-Harvest Interval:** {kb.get('safety_precautions')}",
+        ])
         return "\n".join(lines)
 
     # 4. Customer Khata / Receivables
@@ -683,8 +716,7 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
         f"- **Total Stock Value:** ₨{float(st.get('totalStockValue', 0)):,.0f} across {st.get('totalProducts', 0)} products\n"
         f"- **Alerts:** {st.get('lowStockCount', 0)} Low Stock · {st.get('expiringSoonCount', 0)} Expiring Soon · {st.get('expiredCount', 0)} Expired\n"
         f"- **Receivables (Khata):** ₨{float(st.get('totalReceivable', 0)):,.0f} ({st.get('receivableCustomerCount', 0)} customers)\n"
-        f"- **Pending Payables:** ₨{float(st.get('pendingPayables', 0)):,.0f}\n\n"
-        "💡 *Tip: Add a free Google AI Studio `GEMINI_API_KEY` in `ml-service/.env` (or in the AI Key button above) to unlock full bilingual Gemini 2.5 Flash reasoning!*"
+        f"- **Pending Payables:** ₨{float(st.get('pendingPayables', 0)):,.0f}"
     )
 
 
@@ -710,11 +742,13 @@ def run_agent_turn(
     if api_key in ("", "your_google_ai_studio_api_key"):
         api_key = ""
 
+    # Auto-sync land area mentioned in user's message (e.g. "1.5 killey", "4 kanal")
+    av, au = extract_area_from_text(message, ctx.area_value, ctx.area_unit)
+    ctx.area_value, ctx.area_unit = av, au
+
     # Auto-run ONNX vision model before Gemini reasoning when an image is attached
     pre_diagnosis_note = ""
     if ctx.image_base64:
-        av, au = extract_area_from_text(message, ctx.area_value, ctx.area_unit)
-        ctx.area_value, ctx.area_unit = av, au
         diag = tools_map["diagnose_crop_photo"](area_value=av, area_unit=au)
         pre_diagnosis_note = f"\n\n[AUTO_VISION_RESULT_FROM_ONNX_MODEL]:\n{json.dumps(diag, default=str)}"
 
@@ -739,11 +773,17 @@ def run_agent_turn(
                 f"Current logged-in user: {ctx.user_name}. Default land unit: {ctx.area_value:g} {ctx.area_unit}.\n\n"
                 "Rules:\n"
                 "1. Language: Reply in the user's language (English, Roman Urdu, or Urdu script). Use Pakistani agricultural terms clearly (killa, acre, kanal, marla, ₨ PKR).\n"
-                "2. Grounding: ONLY recommend products that appear in tool results from live branch Inventory. Never invent stock quantities, prices, or chemical doses.\n"
-                "3. Dosage Math: ALWAYS call `recommend_stock_for_problem` or `calculate_land_dosage_tool` — never do mental arithmetic for killas/acres/bottles/prices.\n"
-                "4. Explain WHY: Whenever recommending a pesticide/fungicide, clearly explain (a) the diagnosed problem, (b) active ingredient & mode of action (why it works best), (c) exact dosage & water liters for the farmer's land area, (d) bottles/packs needed and total ₨ price from live stock, and (e) safety precautions.\n"
-                "5. Low Vision Confidence: If vision confidence < 0.65, ask the clarifying questions returned by the model before finalizing treatment.\n"
-                "6. Human-in-the-Loop Writes: When the owner asks to create a sale invoice, record a khata payment, add/adjust stock, change a price, or add a customer, ALWAYS call the corresponding `stage_*` tool and ask them to click **Confirm & Execute** on the confirmation card.\n"
+                "2. Dual Role — Inventory Honesty + Complete Agronomy Prescription:\n"
+                "   - NEVER invent fake branch stock quantities or fake branch prices. Clearly state what is **Available in Branch Stock** (with exact stock qty, pack size, packs needed, and ₨ total cost from tool output) versus what is **Not Currently in Branch Stock**.\n"
+                "   - NEVER refuse to help when branch stock is empty or lacks an exact match! Whether matching stock IS present OR NOT present in branch inventory, ALWAYS ALSO provide a complete **Agronomy & Chemical Prescription** (`general_prescription` from tool output + agronomic best practices):\n"
+                "     (a) Likely root cause(s) & 1-2 quick field checks the farmer should do (e.g., pulling a drying plant to inspect roots for brown rot/damping-off vs leaf underside pests vs over-irrigation/salinity),\n"
+                "     (b) Recommended generic **Active Chemical Ingredients / Salts** and well-known Pakistani market formulations (clearly marked as General Agronomy Prescription if not in branch stock),\n"
+                "     (c) Exact chemical dose & water liters for the farmer's land area from tool output (`reference_dosage_for_land` / `dosage`),\n"
+                "     (d) Practical field, irrigation, drainage, and fertilizer care steps (e.g., drench vs foliar spray, stopping heavy flood irrigation or raw urea during fungal root rot), and\n"
+                "     (e) Safety precautions & Pre-Harvest Interval (waiting days before cutting/harvest, especially important for vegetables like palak/saag).\n"
+                "3. Dosage Math: ALWAYS pass the farmer's land area (e.g., `1.5`, `'killa'`) into `recommend_stock_for_problem` or `calculate_land_dosage_tool` — never do mental arithmetic for killas/acres/bottles/prices.\n"
+                "4. Low Vision Confidence: If vision confidence < 0.65, ask the clarifying questions returned by the model before finalizing treatment.\n"
+                "5. Human-in-the-Loop Writes: When the owner asks to create a sale invoice, record a khata payment, add/adjust stock, change a price, or add a customer, ALWAYS call the corresponding `stage_*` tool and ask them to click **Confirm & Execute** on the confirmation card.\n"
             )
 
             lc_messages: list[Any] = [SystemMessage(content=system_prompt)]
@@ -760,14 +800,21 @@ def run_agent_turn(
             user_content = f"{message or 'Diagnose this crop photo and recommend the best in-stock medicine.'}{pre_diagnosis_note}"
             lc_messages.append(HumanMessage(content=user_content))
 
-            model_candidates = [os.getenv("GEMINI_MODEL") or "gemini-2.5-flash", "gemini-2.0-flash"]
+            configured_model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+            model_candidates = list(dict.fromkeys([
+                configured_model,
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-flash",
+                "gemini-2.5-flash",
+            ]))
             last_err = None
             for model_name in model_candidates:
                 try:
                     llm = ChatGoogleGenerativeAI(
                         model=model_name,
                         google_api_key=api_key,
-                        temperature=0.2,
+                        max_retries=1,
+                        timeout=25,
                     )
                     graph = create_react_agent(llm, lc_tools)
                     result = graph.invoke({"messages": lc_messages})

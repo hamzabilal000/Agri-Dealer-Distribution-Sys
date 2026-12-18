@@ -540,23 +540,52 @@ def _classify_condition_rule(crop: str, condition: str) -> dict[str, Any]:
             "safety_precautions": "Avoid excessive nitrogen fertilizer and overhead evening irrigation; PHI 7-14 days.",
         }
 
-    # Wilt, Root Rot, Red Rot, Die Back, Ear Rot, Black Rot, Panama, Scab, Gray Mold
-    if any(k in cond_l for k in ["wilt", "rot", "die back", "die_back", "panama", "scab", "mold", "mould"]):
+    # Wilt, Root Rot, Damping-Off, Drying / Sukhna, Red Rot, Die Back, Ear Rot, Black Rot, Panama, Scab, Gray Mold
+    if any(k in cond_l for k in [
+        "wilt", "rot", "damping", "sukhi", "sookh", "sukha", "dry", "murjha", "ukhera",
+        "galan", "die back", "die_back", "panama", "scab", "mold", "mould",
+    ]):
+        is_leafy_veg = any(v in crop_l for v in ["spinach", "palak", "mustard", "saag", "coriander", "dhania", "mint", "podina", "lettuce"])
         return {
-            "category": "Fungal Wilt / Rot / Mould",
+            "category": "Fungal Wilt / Root Rot / Damping-Off",
             "severity": "High",
-            "problem_summary": f"{condition} in {crop} infects vascular/root tissues or fruits, blocking water transport and causing wilting, rotting, or dieback.",
-            "urdu_summary": f"{crop} mein {condition} (ukhera / galan / root rot) ka masla hai jo jaron aur tandon ko kamzor karta hai.",
-            "symptoms": "Vascular browning, stem/root rot, fruit/ear rot, powdery/sooty coating, or branch dieback.",
-            "recommended_active_ingredients": ["Thiophanate Methyl 70% WP", "Azoxystrobin 20% + Difenoconazole 12.5% SC", "Copper Oxychloride 50% WP"],
-            "recommended_brands_pk": ["Topsin-M 70% WP", "Amistar Top 32.5% SC", "Cobox 50% WP (Copper Oxychloride)"],
-            "why_recommended": "Thiophanate Methyl (Topsin-M) acts both as a systemic foliar spray and root-zone drench to arrest vascular Fusarium/rot infections.",
-            "dose_per_acre_value": 400,
+            "problem_summary": (
+                f"{condition} in {crop} is commonly caused by soil-borne root/collar fungi (Pythium, Rhizoctonia, or Fusarium root rot / wilt), "
+                "often triggered by over-irrigation, poor drainage, or high soil salinity, blocking water uptake so plants dry and wilt daily."
+            ),
+            "urdu_summary": (
+                f"{crop} mein {condition} (jar galan / ukhera / damping-off ya pani ke rukao ki wajah se fasal ka sookhna) ka masla hai. "
+                "Jaron mein phaphundi lagne se pauda zameen se pani aur khurak nahi le pata aur rozana sookhta jata hai."
+            ),
+            "symptoms": "Brown/black sunken roots or collar base when pulled up, progressive yellowing and drying of plants in patches, wilting despite moist soil.",
+            "recommended_active_ingredients": [
+                "Metalaxyl-M 4% + Mancozeb 64% WP",
+                "Thiophanate Methyl 70% WP",
+                "Fosetyl-Aluminium 80% WP",
+                "Azoxystrobin 20% + Difenoconazole 12.5% SC",
+            ],
+            "recommended_brands_pk": [
+                "Ridomil Gold 68% WP",
+                "Topsin-M 70% WP",
+                "Aliette 80% WP",
+                "Amistar Top 32.5% SC",
+            ],
+            "why_recommended": (
+                "Metalaxyl-M + Mancozeb (Ridomil Gold) and Fosetyl-Al (Aliette) control Pythium/oomycete damping-off & wet root rot, while Thiophanate Methyl (Topsin-M) arrests Fusarium wilt and Rhizoctonia collar rot at the root zone."
+            ),
+            "dose_per_acre_value": 250 if is_leafy_veg else 400,
             "dose_per_acre_unit": "grams",
             "water_liters_per_acre": 120,
-            "default_pack_size": "400g",
-            "application_method": "Foliar spray or drench root zone (400g/acre in 120-150L water). Improve field drainage.",
-            "safety_precautions": "Avoid waterlogging after application; PHI 14 days.",
+            "default_pack_size": "250g" if is_leafy_veg else "400g",
+            "application_method": (
+                "Apply as a coarse collar/root-zone spray or light irrigation drench (120-150L water/acre). "
+                "Stop heavy flood irrigation, improve field drainage, pause raw Urea temporarily, and remove severely rotted plants."
+            ),
+            "safety_precautions": (
+                "Leafy-vegetable alert: Strictly wait at least 10-14 days (Pre-Harvest Interval) before cutting/harvesting leaves for kitchen/market consumption, and wash produce thoroughly."
+                if is_leafy_veg
+                else "Avoid waterlogging for 4-5 days after drench/spray; observe 14-day pre-harvest interval (PHI)."
+            ),
         }
 
     # Herbicide damage / Nutritional deficiency / Leaf reddening / Yellowing / Variegation
@@ -794,9 +823,47 @@ def match_inventory_for_kb(
     )
     out_of_stock_matches.sort(key=lambda x: -x["match_score"])
 
+    ref_chem_name = (rec_actives[0] if rec_actives else "Standard Recommended Active Ingredient")
+    ref_dosage = calculate_dosage(
+        product_name=ref_chem_name,
+        dose_per_acre_value=float(kb_entry.get("dose_per_acre_value") or 200),
+        dose_per_acre_unit=str(kb_entry.get("dose_per_acre_unit") or "ml"),
+        packaging_size=str(kb_entry.get("default_pack_size") or "250ml"),
+        sale_price_per_unit=0.0,
+        available_quantity=None,
+        inventory_unit="packs",
+        area_value=area_value,
+        area_unit=area_unit,
+        water_liters_per_acre=float(kb_entry.get("water_liters_per_acre") or 100.0),
+    )
+
+    general_prescription = {
+        "crop": crop,
+        "condition": condition,
+        "category": kb_entry.get("category"),
+        "recommended_active_ingredients": rec_actives,
+        "market_reference_brands_pk": rec_brands,
+        "why_recommended": kb_entry.get("why_recommended"),
+        "reference_dosage_for_land": {
+            "primary_chemical": ref_chem_name,
+            "dose_per_acre": f"{kb_entry.get('dose_per_acre_value')} {kb_entry.get('dose_per_acre_unit')}/acre",
+            "input_area_value": ref_dosage["input_area_value"],
+            "input_area_unit": ref_dosage["input_area_unit"],
+            "area_in_acres": ref_dosage["area_in_acres"],
+            "total_chemical_needed": ref_dosage["total_dose_display"],
+            "water_liters_required": ref_dosage["water_liters_required"],
+            "spray_tanks_20l": ref_dosage["spray_tanks_20l"],
+            "reference_pack_size": kb_entry.get("default_pack_size"),
+            "reference_packs_needed": ref_dosage["packs_required"],
+        },
+        "application_and_cultural_care": kb_entry.get("application_method"),
+        "safety_and_phi": kb_entry.get("safety_precautions"),
+    }
+
     return {
         "best_in_stock": in_stock_matches[0] if in_stock_matches else None,
         "in_stock_alternatives": in_stock_matches[:6],
         "out_of_stock_matches": out_of_stock_matches[:3],
         "has_live_stock_match": len(in_stock_matches) > 0,
+        "general_prescription": general_prescription,
     }
