@@ -614,7 +614,7 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
         res = tools["stage_create_sale_invoice"](prod["productName"], qty, cust_name, pm)
         if "error" in res:
             return f"❌ {res['error']}"
-        return f"🧾 I have prepared the **{pm.upper()} sale invoice** for **{qty:g} × {prod['productName']}** (Total: **₨{res['pending_action']['payload']['items'][0]['salePricePerUnit'] * qty:,.0f}**). Please review the confirmation card below and click **Confirm & Execute**."
+        return f"🧾 I have prepared the **{pm.upper()} sale invoice** for **{qty:g} × {prod['productName']}** (Total: **₨{res['pending_action']['payload']['items'][0]['salePricePerUnit'] * qty:,.0f}**). Please review the confirmation card below and click Confirm."
 
     if any(k in ml for k in ["collect", "payment", "wasool", "jama"]) and any(c.get("name", "").lower() in ml for c in ctx.customers):
         cust = next(c for c in ctx.customers if c.get("name", "").lower() in ml)
@@ -623,7 +623,7 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
         res = tools["stage_collect_customer_payment"](cust["name"], amt)
         if "error" in res:
             return f"❌ {res['error']}"
-        return f"💵 Staged payment collection of **₨{amt:,.0f}** from **{cust['name']}**. Click **Confirm & Execute** below to apply it to their khata and CashBook."
+        return f"💵 Staged payment collection of **₨{amt:,.0f}** from **{cust['name']}**. Click Confirm below to apply it to their khata and CashBook."
 
     if any(k in ml for k in ["add stock", "stock in", "price", "rate"]) and _extract_product_mention(msg, ctx.inventory):
         prod = _extract_product_mention(msg, ctx.inventory)
@@ -635,7 +635,7 @@ def _fallback_deterministic_agent(message: str, ctx: AgentContextState, tools: d
             res = tools["stage_stock_in_or_price_update"](prod["productName"], operation="stock_in", quantity=val)
         if "error" in res:
             return f"❌ {res['error']}"
-        return f"📦 Staged inventory update for **{prod['productName']}**. Click **Confirm & Execute** below to apply."
+        return f"📦 Staged inventory update for **{prod['productName']}**. Click Confirm below to apply."
 
     # 3. Crop + Disease recommendation / dosage
     crop_found, disease_found = extract_crop_and_disease_from_text(msg)
@@ -783,7 +783,13 @@ def run_agent_turn(
                 "     (e) Safety precautions & Pre-Harvest Interval (waiting days before cutting/harvest, especially important for vegetables like palak/saag).\n"
                 "3. Dosage Math: ALWAYS pass the farmer's land area (e.g., `1.5`, `'killa'`) into `recommend_stock_for_problem` or `calculate_land_dosage_tool` — never do mental arithmetic for killas/acres/bottles/prices.\n"
                 "4. Low Vision Confidence: If vision confidence < 0.65, ask the clarifying questions returned by the model before finalizing treatment.\n"
-                "5. Human-in-the-Loop Writes: When the owner asks to create a sale invoice, record a khata payment, add/adjust stock, change a price, or add a customer, ALWAYS call the corresponding `stage_*` tool and ask them to click **Confirm & Execute** on the confirmation card.\n"
+                "5. Human-in-the-Loop Writes: When the owner asks to create a sale invoice, record a khata payment, add/adjust stock, change a price, or add a customer, ALWAYS call the corresponding `stage_*` tool and ask them to click Confirm on the confirmation card.\n"
+                "6. Response Format (crop problems): keep it short and clean. Use exactly these markdown sections, in this order, with ### headings and short bullet points, and NO emojis:\n"
+                "   ### Diagnosis\n   (1-2 lines: crop, likely problem, and the most important quick field check)\n"
+                "   ### Recommended Medicine\n   (in-stock product name, active ingredient, stock quantity; if nothing matches, say so briefly and name the recommended chemicals and market brands)\n"
+                "   ### Dosage and Cost\n   (land area, total chemical needed, water liters, packs needed, total bill in Rs)\n"
+                "   ### Next Step\n   (irrigation/field care, waiting days before harvest, and offer to make a sale bill)\n"
+                "   Do not repeat long tables the app already shows as cards. For non-crop questions (sales, khata, stock) answer in a few clear lines.\n"
             )
 
             lc_messages: list[Any] = [SystemMessage(content=system_prompt)]

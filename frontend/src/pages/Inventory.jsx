@@ -139,25 +139,25 @@ export default function Inventory() {
       {/* Table */}
       {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
       : items.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No items found.</p></div>
-      : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-sm">
-        <thead className="bg-gv-bg/50"><tr>{['Product', 'Company', 'Size/Form', 'Qty', 'Price/Unit ₨', 'Sale/Unit ₨', 'Total Value ₨', 'Expiry', 'Status', 'Actions'].map(h => <th key={h} className="text-left px-4 py-3 font-semibold text-gv-muted text-xs uppercase tracking-wider">{h}</th>)}</tr></thead>
+      : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-[13px] table-fixed min-w-[900px]">
+        <colgroup><col style={{ width: '21%' }} /><col style={{ width: '12%' }} /><col style={{ width: '10%' }} /><col style={{ width: '9%' }} /><col style={{ width: '11%' }} /><col style={{ width: '10%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} /><col style={{ width: '12%' }} /></colgroup>
+        <thead className="bg-gv-bg/50"><tr>{['Product', 'Company', 'Size/Form', 'Qty', 'Cost / Sale', 'Total Value', 'Expiry', 'Status', 'Actions'].map(h => <th key={h} className="text-left px-2.5 py-2.5 font-semibold text-gv-muted text-[11px] uppercase tracking-wide">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-gv-border">{items.map(item => (
           <tr key={item._id} className="hover:bg-gv-bg/30 transition-colors">
-            <td className="px-4 py-3"><p className="font-bold text-gv-text">{item.productName}</p><p className="text-xs text-gv-muted">{item.chemicalType || item.productType || ''}</p></td>
-            <td className="px-4 py-3 text-gv-muted">{item.companyName}</td>
-            <td className="px-4 py-3 text-gv-muted">{item.packagingSize || '—'}{item.packagingForm ? ` · ${item.packagingForm}` : ''}</td>
-            <td className="px-4 py-3 font-bold text-gv-text">{item.quantity} {item.unit}</td>
-            <td className="px-4 py-3 text-gv-muted">₨{item.purchasePricePerUnit || item.purchasePrice}</td>
-            <td className="px-4 py-3 text-gv-text font-semibold">₨{item.salePricePerUnit || item.salePrice}</td>
-            <td className="px-4 py-3 text-gv-text font-semibold">₨{((item.salePricePerUnit || item.salePrice) * item.quantity).toLocaleString()}</td>
-            <td className="px-4 py-3 text-gv-muted text-xs">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : '—'}</td>
-            <td className="px-4 py-3">{badge(item)}</td>
-            <td className="px-4 py-3"><div className="flex items-center gap-0.5">
-              <button onClick={() => setStockModal({ id: item._id, type: 'in' })} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Stock IN"><HiOutlineArrowUp className="w-4 h-4" /></button>
-              <button onClick={() => setStockModal({ id: item._id, type: 'out' })} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500" title="Stock OUT"><HiOutlineArrowDown className="w-4 h-4" /></button>
-              <button onClick={() => setStockModal({ id: item._id, type: 'adjust' })} className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600" title="Adjust"><HiOutlineAdjustments className="w-4 h-4" /></button>
-              <button onClick={() => handleEdit(item)} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlinePencil className="w-4 h-4" /></button>
-              <button onClick={() => setDeleteTarget(item._id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>
+            <td className="px-2.5 py-2.5 align-top"><p className="font-bold text-gv-text leading-tight break-words">{item.productName}</p><p className="text-[11px] text-gv-muted truncate" title={item.chemicalType || item.productType || ''}>{item.chemicalType || item.productType || ''}</p></td>
+            <td className="px-2.5 py-2.5 text-gv-muted align-top break-words">{item.companyName}</td>
+            <td className="px-2.5 py-2.5 text-gv-muted align-top break-words">{item.packagingSize || '—'}{item.packagingForm ? ` · ${item.packagingForm}` : ''}</td>
+            <td className="px-2.5 py-2.5 font-bold text-gv-text align-top">{item.quantity} <span className="font-medium text-gv-muted text-xs">{item.unit}</span></td>
+            <td className="px-2.5 py-2.5 align-top"><p className="text-gv-muted text-xs">₨{item.purchasePricePerUnit || item.purchasePrice}</p><p className="text-gv-text font-semibold">₨{item.salePricePerUnit || item.salePrice}</p></td>
+            <td className="px-2.5 py-2.5 text-gv-text font-semibold align-top">₨{((item.salePricePerUnit || item.salePrice) * item.quantity).toLocaleString()}</td>
+            <td className="px-2.5 py-2.5 text-gv-muted text-xs align-top">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : '—'}</td>
+            <td className="px-2.5 py-2.5 align-top">{badge(item)}</td>
+            <td className="px-2 py-2.5 align-top"><div className="flex items-center">
+              <button onClick={() => setStockModal({ id: item._id, type: 'in' })} className="p-1 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Stock IN"><HiOutlineArrowUp className="w-4 h-4" /></button>
+              <button onClick={() => setStockModal({ id: item._id, type: 'out' })} className="p-1 rounded-lg hover:bg-red-50 text-red-500" title="Stock OUT"><HiOutlineArrowDown className="w-4 h-4" /></button>
+              <button onClick={() => setStockModal({ id: item._id, type: 'adjust' })} className="p-1 rounded-lg hover:bg-amber-50 text-amber-600" title="Adjust"><HiOutlineAdjustments className="w-4 h-4" /></button>
+              <button onClick={() => handleEdit(item)} title="Edit" className="p-1 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlinePencil className="w-4 h-4" /></button>
+              <button onClick={() => setDeleteTarget(item._id)} title="Delete" className="p-1 rounded-lg hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>
           </tr>))}</tbody>
       </table></div></div>}
