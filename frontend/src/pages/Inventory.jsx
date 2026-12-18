@@ -140,7 +140,7 @@ export default function Inventory() {
       {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
       : items.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No items found.</p></div>
       : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-[13px] table-fixed min-w-[900px]">
-        <colgroup><col style={{ width: '21%' }} /><col style={{ width: '12%' }} /><col style={{ width: '10%' }} /><col style={{ width: '9%' }} /><col style={{ width: '11%' }} /><col style={{ width: '10%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} /><col style={{ width: '12%' }} /></colgroup>
+        <colgroup><col style={{ width: '19%' }} /><col style={{ width: '11%' }} /><col style={{ width: '10%' }} /><col style={{ width: '9%' }} /><col style={{ width: '10%' }} /><col style={{ width: '10%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} /><col style={{ width: '16%' }} /></colgroup>
         <thead className="bg-gv-bg/50"><tr>{['Product', 'Company', 'Size/Form', 'Qty', 'Cost / Sale', 'Total Value', 'Expiry', 'Status', 'Actions'].map(h => <th key={h} className="text-left px-2.5 py-2.5 font-semibold text-gv-muted text-[11px] uppercase tracking-wide">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-gv-border">{items.map(item => (
           <tr key={item._id} className="hover:bg-gv-bg/30 transition-colors">
