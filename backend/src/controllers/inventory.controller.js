@@ -4,8 +4,9 @@ const Payable = require('../models/Payable');
 const Notification = require('../models/Notification');
 const Company = require('../models/Company');
 const { moveStock, withStockFlags } = require('../services/stock.service');
-const { sendError } = require('../utils/httpError');
+const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
+const register = require('../scripts/load-register');
 
 // @desc    Get all inventory items
 // @route   GET /api/inventory
@@ -405,4 +406,26 @@ exports.getLowStockAlerts = async (req, res) => {
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
+};
+
+// @desc    What "Load register products" would change
+// @route   GET /api/inventory/register
+exports.getRegisterPlan = async (req, res) => {
+  try {
+    const { old, loaded } = await register.plan();
+    res.json({ success: true, loaded: Boolean(loaded), total: register.total, old: old.map((o) => ({ name: o.productName, quantity: o.quantity })) });
+  } catch (error) { sendError(res, error); }
+};
+
+// @desc    Show the register products in place of the old ones (hidden, not erased)
+// @route   POST /api/inventory/register   { remove: how many old products the user saw and agreed to }
+exports.loadRegister = async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') throw httpError(403, 'Only the admin can do this.');
+    const { old, loaded } = await register.plan();
+    if (loaded) throw httpError(400, 'The register products are already loaded.');
+    if (Number(req.body.remove) !== old.length) throw httpError(409, 'The stock changed in the meantime. Please check the list again.');
+    const done = await register.load();
+    res.json({ success: true, message: `${done.added} products added, ${done.hidden} old products removed.`, ...done });
+  } catch (error) { sendError(res, error); }
 };

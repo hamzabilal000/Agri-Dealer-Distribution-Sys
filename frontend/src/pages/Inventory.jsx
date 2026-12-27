@@ -26,6 +26,10 @@ export default function Inventory() {
   const [stockReason, setStockReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
 
+  const [register, setRegister] = useState(null) // products of the paper register, until they are loaded
+  const [askRegister, setAskRegister] = useState(false)
+  const [loadingRegister, setLoadingRegister] = useState(false)
+
   const fetchInventory = useCallback(async () => {
     try {
       const params = { search }
@@ -38,6 +42,7 @@ export default function Inventory() {
     finally { setLoading(false) }
   }, [search, filterCompany, filterLowStock, filterUnfinished])
 
+  useEffect(() => { api.get('/inventory/register').then(r => setRegister(r.data)).catch(() => {}) }, [])
   useEffect(() => { api.get('/companies/names').then(r => setCompanies(r.data.companies)).catch(() => {}) }, [])
   useEffect(() => { fetchInventory() }, [fetchInventory])
 
@@ -106,6 +111,16 @@ export default function Inventory() {
     setEditing(item._id); setShowModal(true)
   }
 
+  const loadRegister = async () => {
+    setLoadingRegister(true)
+    try {
+      const { data } = await api.post('/inventory/register', { remove: register.old.length })
+      toast.success(data.message); setRegister(null); fetchInventory()
+      api.get('/companies/names').then(r => setCompanies(r.data.companies)).catch(() => {})
+    } catch (err) { toast.error(err.response?.data?.message || 'Could not load the register') }
+    finally { setLoadingRegister(false) }
+  }
+
   const handleDelete = async (id) => { try { await api.delete(`/inventory/${id}`); toast.success('Deleted'); fetchInventory() } catch { toast.error('Failed') } }
 
   const handleStock = async () => {
@@ -132,6 +147,13 @@ export default function Inventory() {
         <div><h1 className="text-2xl font-black text-gv-text">Inventory</h1><p className="text-sm text-gv-muted">Manage stock & products</p></div>
         <button onClick={() => { setForm(emptyForm); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" /> Add Item</button>
       </div>
+
+      {register && !register.loaded && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm text-amber-900"><strong>{register.total} products from your khata register are ready.</strong> They will replace the {register.old.length} products shown below.</p>
+          <button onClick={() => setAskRegister(true)} disabled={loadingRegister} className="shrink-0 px-4 py-2 rounded-xl bg-gv-primary text-white text-sm font-bold hover:bg-gv-primary-dark transition disabled:opacity-60">{loadingRegister ? 'Loading...' : 'Load register products'}</button>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3">
         <div className="relative flex-1 min-w-[200px] max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
@@ -281,6 +303,11 @@ export default function Inventory() {
         </>}
       </Modal>
 
+      <ConfirmModal
+        open={askRegister} onClose={() => setAskRegister(false)} onConfirm={loadRegister} variant="warning" confirmText={`Remove ${register?.old.length || 0} and load ${register?.total || 0}`}
+        title="Load your register products?"
+        message={register?.old.length ? `These will be removed from the shop: ${register.old.slice(0, 40).map(o => o.name).join(', ')}${register.old.length > 40 ? ` and ${register.old.length - 40} more` : ''}. Old bills stay safe.` : 'The shop has no products now, so nothing will be removed.'}
+      />
       <ConfirmModal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}

@@ -97,4 +97,4 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => { console.error('\nIt did not work:', e.message); process.exitCode = 1; }).finally(() => mongoose.disconnect());
 }
-module.exports = { load, undo, plan };
+module.exports = { load, undo, plan, total: products.length };

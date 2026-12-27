@@ -55,6 +55,7 @@ To retrain the photo model, see `ml-service/training/README.md`.
 
 `backend/src/data/register-products.json` holds the 316 product names from the handwritten register.
 
+- **Load register products** (button on the Inventory page, admin only) does the same as the file below. It disappears once they are loaded.
 - `load-register-products.bat` hides the sample products and shows these instead. It lists every change and asks first.
 - `undo-register-products.bat` brings the old products back.
 

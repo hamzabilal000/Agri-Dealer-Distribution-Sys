@@ -195,7 +195,16 @@ test('register products replace the sample ones, and undo brings them back', asy
   const names = async (q = '') => (await call('GET', `/inventory?${q}`)).inventory;
 
   assert.ok((await plan()).old.some((o) => o.productName === 'Sample medicine'));
-  await load();
+  // The button on the Inventory page: it must send the number of products the user agreed to remove
+  const shown = await call('GET', '/inventory/register');
+  assert.equal(shown.loaded, false);
+  assert.ok(shown.old.some((o) => o.name === 'Sample medicine') && shown.total === list.length);
+  assert.equal((await call('POST', '/inventory/register', { remove: shown.old.length - 1 })).status, 409);
+  assert.equal((await plan()).old.length, shown.old.length, 'a refused click changes nothing');
+  const clicked = await call('POST', '/inventory/register', { remove: shown.old.length });
+  assert.equal(clicked.hidden, shown.old.length);
+  assert.equal((await call('GET', '/inventory/register')).loaded, true);
+  assert.equal((await call('POST', '/inventory/register', { remove: 0 })).status, 400);
   let items = await names();
   assert.equal(items.length, list.length);
   assert.ok(items.every((i) => i.quantity === 0 && !i.isLowStock), 'no low stock alarm for products that were never stocked');
