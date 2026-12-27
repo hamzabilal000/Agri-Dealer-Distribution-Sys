@@ -159,7 +159,7 @@ export default function Inventory() {
         <div className="relative flex-1 min-w-[200px] max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
         <select value={filterCompany} onChange={e => setFilterCompany(e.target.value)} className="px-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"><option value="">All Companies</option>{companies.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}</select>
         <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm cursor-pointer hover:bg-gv-bg"><input type="checkbox" checked={filterLowStock} onChange={e => setFilterLowStock(e.target.checked)} className="rounded" /><span className="font-medium">Low Stock Only</span></label>
-        <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm cursor-pointer hover:bg-gv-bg"><input type="checkbox" checked={filterUnfinished} onChange={e => setFilterUnfinished(e.target.checked)} className="rounded" /><span className="font-medium">Price or name missing</span></label>
+        <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm cursor-pointer hover:bg-gv-bg"><input type="checkbox" checked={filterUnfinished} onChange={e => setFilterUnfinished(e.target.checked)} className="rounded" /><span className="font-medium">Price missing</span></label>
       </div>
 
       {/* Table */}
@@ -170,7 +170,7 @@ export default function Inventory() {
         <thead className="bg-gv-bg/50"><tr>{['Product', 'Company', 'Size/Form', 'Qty', 'Cost / Sale', 'Total Value', 'Expiry', 'Status', 'Actions'].map(h => <th key={h} className="text-left px-2.5 py-2.5 font-semibold text-gv-muted text-[11px] uppercase tracking-wide">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-gv-border">{items.map(item => (
           <tr key={item._id} className="hover:bg-gv-bg/30 transition-colors">
-            <td className="px-2.5 py-2.5 align-top"><p className="font-bold text-gv-text leading-tight break-words">{item.productName}</p><p className="text-[11px] text-gv-muted truncate" title={item.chemicalType || item.productType || ''}>{item.chemicalType || item.productType || ''}</p>{item.checkName && <p className="text-[11px] font-semibold text-amber-700">Check name{item.notes ? ` · ${item.notes}` : ''}</p>}</td>
+            <td className="px-2.5 py-2.5 align-top"><p className="font-bold text-gv-text leading-tight break-words">{item.productName}</p><p className="text-[11px] text-gv-muted truncate" title={item.chemicalType || item.productType || ''}>{item.chemicalType || item.productType || ''}</p></td>
             <td className="px-2.5 py-2.5 text-gv-muted align-top break-words">{item.companyName}</td>
             <td className="px-2.5 py-2.5 text-gv-muted align-top break-words">{item.packagingSize || '—'}{item.packagingForm ? ` · ${item.packagingForm}` : ''}</td>
             <td className="px-2.5 py-2.5 font-bold text-gv-text align-top">{item.quantity} <span className="font-medium text-gv-muted text-xs">{item.unit}</span></td>

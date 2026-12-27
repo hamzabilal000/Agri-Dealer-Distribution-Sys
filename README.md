@@ -59,5 +59,5 @@ To retrain the photo model, see `ml-service/training/README.md`.
 - `load-register-products.bat` hides the sample products and shows these instead. It lists every change and asks first.
 - `undo-register-products.bat` brings the old products back.
 
-The register has no price, stock, company or strength, so these start at 0. In Inventory, tick **Price or name missing**
-to see what is left. "Check name" means the handwriting was hard to read; it goes away when the product is saved.
+The register has no price, stock, company or strength, so these start at 0. In Inventory, tick **Price missing**
+to see what is left. Names that were hard to read have `checkName: true` in the database; the page number is in the product notes.

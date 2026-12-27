@@ -42,7 +42,7 @@ exports.getInventory = async (req, res) => {
     if (company) query.company = company;
     if (chemicalType) query.chemicalType = { $regex: escapeRegex(chemicalType), $options: 'i' };
 
-    if (unfinished === 'true') query.$and = [{ $or: [{ checkName: true }, { salePricePerUnit: { $not: { $gt: 0 } } }] }];
+    if (unfinished === 'true') query.salePricePerUnit = { $not: { $gt: 0 } };
 
     let items = await Inventory.find(query)
       .populate('company', 'name')
