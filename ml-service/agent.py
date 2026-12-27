@@ -16,8 +16,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 import photo as photo_check
-from agronomy_kb import problem_group
-from language import CROPS, PROBLEMS, clean, detect_language, find_crop, find_kind, find_problem, read_area, read_numbers, same_name, similar
+from agronomy_kb import DEFAULT_AGRONOMY_CATALOG, chemicals
+from hearing import hear
+from language import CROPS, PROBLEMS, clean, detect_language, find_crop, find_problem, read_area, read_numbers, same_name, similar
 from shop import Shop
 from texts import label
 
@@ -47,27 +48,16 @@ class BillItem(BaseModel):
     quantity: float = Field(default=0, description="How many. 0 when the user did not say")
 
 
-INSECTS = ("mite", "sucking", "chewing")
-
-
-def smart_tools(shop: Shop, message: str = "") -> list[Any]:
+def smart_tools(shop: Shop) -> list[Any]:
     from langchain_core.tools import StructuredTool
 
-    kind, named = find_kind(message), find_problem(message)
-    questioned: set[str] = set()
 
     def recommend_treatment(crop: str, problem: str, area_value: float = 0,
                             area_unit: Literal["killa", "acre", "kanal", "marla", "murabba", "bigha", "hectare"] = "killa") -> str:
-        """Find the medicine, dose and price for a crop problem. crop and problem in English. area_value 0 when the land is not known."""
+        """Find the medicine, dose and price for a crop problem. crop and problem in English, your best understanding of the user's words.
+        area_value 0 when the land is not known. If the words are not clear, the app itself asks the user to confirm."""
         crop, problem = find_crop(crop) or crop.strip().title(), find_problem(problem) or problem.strip().title()
-        # A wrong guess here sells the wrong poison, so the user's own words are checked against the model's choice
-        if kind and not named:
-            return shop.ask_problem(crop, kind=kind)
-        if named and problem_group(named) != problem_group(problem) and problem not in questioned:
-            questioned.add(problem)
-            return (f"NOTHING SHOWN. The user's words mean '{named}', but you asked for '{problem}'. "
-                    f"Call recommend_treatment again with '{named}', unless the user clearly said it is not that.")
-        return shop.treatment(crop, problem, area_value or None, area_unit)
+        return shop.treat(crop, problem, area_value or None, area_unit)
 
     def ask_which_crop() -> str:
         """Use when the user has a crop problem but did not say which crop. Shows crop buttons."""
@@ -75,7 +65,8 @@ def smart_tools(shop: Shop, message: str = "") -> list[Any]:
 
     def ask_which_problem(crop: str) -> str:
         """Use when the crop is known but the user did not say what is wrong. Shows buttons with common problems."""
-        return shop.ask_problem(find_crop(crop) or crop.strip().title())
+        crop = shop.heard.crop or find_crop(crop) or crop.strip().title()
+        return shop.ask_problem(crop, kind=shop.heard.kind, word=shop.heard.unknown, options=shop.heard.problems)
 
     def search_stock(product: str = "", only: Literal["all", "low", "expiry"] = "all") -> str:
         """Show shop stock and prices. product: a name or active ingredient, empty for all. only: 'low' or 'expiry' to filter."""
@@ -149,7 +140,7 @@ def system_prompt(shop: Shop) -> str:
         "Work out the meaning. If two meanings are possible and it matters, ask one short question.\n\n"
         "LOCAL WORDS: ulli, phaphoondi = fungus (never an insect). sundi = worm or caterpillar. keera, makora = insect. tela = aphid or jassid. "
         "safed or chitti makhi = whitefly. kungi, zang = rust. jhulsao = blight. maror = leaf curl virus. kangiari = smut. sokha, ukhera = wilt or root rot. "
-        "deemak = termite. jari booti = weeds. If you are not sure what a local word means, ask what the plant looks like. Never pick the nearest disease.\n\n"
+        "deemak = termite. jari booti = weeds.\n\n"
         "HOW TO ANSWER:\n"
         "- One to three short sentences, everyday words. No headings, tables, bullet lists, bold or emojis.\n"
         "- The tools show a clear card on the screen with the medicine, dose, price and warnings. Do not repeat the card. Say the one thing that matters most.\n"
@@ -157,7 +148,7 @@ def system_prompt(shop: Shop) -> str:
         "RULES:\n"
         "1. Every stock, price, dose, khata and sale number must come from a tool in this turn. Never write one from memory.\n"
         "2. For any crop problem call recommend_treatment. If the crop or the problem is missing, use ask_which_crop or ask_which_problem. Never assume them.\n"
-        "3. Never name a medicine, mixture or dose that the tool did not return. If it finds none in the shop, say so.\n"
+        "3. Never name a medicine, chemical, mixture or dose that a tool did not return in this turn, not even as general advice. Write product names in English letters.\n"
         "4. Put all products of one customer in ONE prepare_bill call. Never guess a quantity, price or customer.\n"
         "5. prepare_ tools only make a card. Never say that something is saved, sold or received. Say: check it and press Confirm. Never mention Confirm when you did not call a prepare_ tool.\n"
         "6. If somebody has swallowed or breathed a spray, or it is in the eyes, say first: go to a hospital now and take the bottle or label along.\n"
@@ -172,6 +163,24 @@ def tidy(text: str) -> str:
     """The screen shows plain sentences, so drop any markdown the model still adds."""
     text = re.sub(r"[*_#`>|]+", "", text)
     return re.sub(r"\n{2,}", "\n", re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)).strip()
+
+
+def last_card(shop: Shop) -> dict[str, str]:
+    card = next((c for c in shop.cards if c["type"] == "treatment" and c["medicine"]), None)
+    return {"crop": card["crop"], "problem": card["problem"]} if card else {}
+
+
+def names_other_medicine(answer: str, message: str, shop: Shop) -> bool:
+    """True when the reply talks about a medicine or a dose that is not on the screen."""
+    shown = clean(f"{message} {shop.cards} {shop.actions}")
+    products = [str(i.get("productName") or "") for i in shop.inventory] + [str(p["productName"]) for p in DEFAULT_AGRONOMY_CATALOG]
+    names = {clean(p).split()[0] for p in products if clean(p)}
+    for active in [str(i.get("activeIngredient") or "") for i in shop.inventory] + [str(p["activeIngredient"]) for p in DEFAULT_AGRONOMY_CATALOG]:
+        names |= chemicals(active)
+    said = set(clean(answer).split())
+    if any(n in said and n not in shown for n in names if len(n) >= 4):
+        return True
+    return not shop.cards and not shop.actions and bool(re.search(r"\d\s*(ml|g|gm|gram|grams|kg|ltr|liter|litre)\b", answer, flags=re.I))
 
 
 def without_confirm(text: str) -> str:
@@ -198,22 +207,27 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
         if left < 8:
             break
         # A failed try must not leave half a bill on the screen
-        shop.cards, shop.actions, shop.chips, shop.state = [], [], [], dict(start_state)
+        shop.cards, shop.actions, shop.chips, shop.asked, shop.state = [], [], [], "", dict(start_state)
         try:
-            graph = create_react_agent(make_llm(name, min(20, left)), smart_tools(shop, message))
+            graph = create_react_agent(make_llm(name, min(20, left)), smart_tools(shop))
             for step in graph.stream({"messages": messages}, {"recursion_limit": 10}, stream_mode="values"):
                 final = step["messages"][-1]
+                if shop.asked:
+                    return shop.asked  # we need an answer from the user first, in our own checked words
                 if time.monotonic() - started > TIME_LIMIT:
                     raise TimeoutError("turn took too long")
             text = final.content if isinstance(final.content, str) else "\n".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in final.content)
             answer = tidy(text)
             if not shop.actions:
                 answer = without_confirm(answer)
+            if answer and names_other_medicine(answer, message, shop):
+                log.warning("Reply named a medicine that no tool returned; replaced")
+                return shop.say("treat_ok", **last_card(shop)) if last_card(shop) else shop.ask_crop()
             if isinstance(final, AIMessage) and answer:
                 return answer
         except Exception as exc:
             log.warning("Gemini model %s failed: %s: %s", name, type(exc).__name__, str(exc)[:200])
-    shop.cards, shop.actions, shop.chips, shop.state = [], [], [], dict(start_state)
+    shop.cards, shop.actions, shop.chips, shop.asked, shop.state = [], [], [], "", dict(start_state)
     return None
 
 
@@ -339,29 +353,23 @@ def basic_turn(message: str, shop: Shop) -> str:
         items.sort(key=lambda i: rest.find(f"§{[p['query'] for p in products].index(i['product'])}"))
         return shop.bill(items, customer, "credit" if credit else "bank_transfer" if has(words, "bank", "بینک") else "cash")
 
-    # Crop problem, using what was said earlier in the chat for the missing part
-    crop, problem, area, kind = find_crop(message), find_problem(message), read_area(message), find_kind(message)
+    # Crop problem. What was settled earlier in the chat fills the missing part.
+    heard, area = shop.heard, read_area(message)
     if area:
         state.update(area_value=area[0], area_unit=area[1])
-    if kind and not problem:
-        crop = crop or state.get("crop")
-        if crop:
-            return shop.ask_problem(crop, kind=kind)
-        state["kind"] = kind
+    if len(heard.crops) > 1:
         return shop.ask_crop()
-    if crop and not problem and state.get("kind") and waiting == "crop":
-        return shop.ask_problem(crop, kind=state["kind"])
-    if crop and crop != state.get("crop") and not problem and waiting != "crop":
-        state["problem"] = None
-    if crop or problem or (area and state.get("crop")):
-        changed = bool(crop or problem)
-        crop, problem = crop or state.get("crop"), problem or state.get("problem")
+    if heard.crop or heard.problem or heard.problems or heard.kind or (area and state.get("crop")) or (waiting == "problem" and heard.unknown):
+        crop = heard.crop or state.get("crop")
+        problem = heard.problem or (None if heard.unknown else state.get("problem"))  # a new word means a new problem
         if not crop:
-            state["problem"] = problem
+            state.update(problem=heard.problem if heard.problem_sure else None, kind=heard.kind)
             return shop.ask_crop()
+        if heard.problems:
+            return shop.ask_problem(crop, options=heard.problems)
         if not problem:
-            return shop.ask_problem(crop)
-        return shop.treatment(crop, problem, *(area or (None, None)), sure=True if changed else state.get("sure", True))
+            return shop.ask_problem(crop, kind=heard.kind or state.get("kind"), word=heard.unknown)
+        return shop.treat(crop, problem, *(area or (None, None)))
 
     if products:
         return shop.stock(products[0]["query"])
@@ -416,15 +424,37 @@ def photo_turn(data: str, message: str, shop: Shop, started: float) -> tuple[str
     if result == "ask_crop":
         shop.state.update(crop=None, problem=None, photo=True)
         return shop.ask_crop(photo=True), mode
+    if result == "problem" and not outcome["sure"]:
+        return shop.check(outcome["crop"], outcome["problem"], photo=True), mode
     if result == "ask_problem":
         return shop.ask_problem(outcome["crop"], photo=True), mode
     if result == "healthy":
         shop.state.update(crop=outcome["crop"], problem=None, waiting=None)
         return shop.say("healthy", crop=shop.crop_name(outcome["crop"])), mode
-    return shop.treatment(outcome["crop"], outcome["problem"], *(area or (None, None)), sure=outcome["sure"]), mode
+    return shop.treatment(outcome["crop"], outcome["problem"], *(area or (None, None))), mode
 
 
-STATE_KEYS = ("crop", "problem", "product", "customer", "area_value", "area_unit", "sure", "waiting", "photo", "lang", "draft", "draft_line", "kind")
+STATE_KEYS = ("crop", "problem", "product", "customer", "area_value", "area_unit", "waiting", "photo", "lang", "draft", "draft_line", "kind", "pending", "word")
+_YES = {clean(w) for w in ("haan", "han", "haa", "ji", "jee", "yes", "yeah", "ok", "okay", "theek", "sahi", "bilkul", "yehi", "yahi", "ہاں", "جی", "ٹھیک", "یہی", "بالکل")}
+_NO = {clean(w) for w in ("nahi", "nahin", "nai", "nhi", "no", "ghalat", "galat", "wrong", "نہیں", "غلط")}
+
+
+def settle(message: str, shop: Shop) -> str | None:
+    """The user's answer to our own question. None when he wrote something else instead."""
+    words = set(clean(message).split())
+    state = shop.state
+    if state.get("waiting") == "confirm" and state.get("pending") and len(words) <= 5 and not (shop.heard.crop_sure or shop.heard.problem or shop.heard.kind):
+        if clean(label("chip_other_crop", shop.lang)) in clean(message):
+            state.update(crop=None, problem=state["pending"]["problem"], pending=None)
+            return shop.ask_crop()
+        if words & _NO:
+            return shop.answer_check(False)
+        if words & _YES:
+            return shop.answer_check(True)
+    # "Wrong answer" under a medicine card
+    if state.get("crop") and state.get("problem") and words & {"ghalat", "galat", "wrong", clean("غلط")} and len(words) <= 4:
+        return shop.ask_problem(state["crop"])
+    return None
 
 
 def run_turn(message: str, shop: Shop, history: list[dict[str, str]], image: str | None,
@@ -435,18 +465,28 @@ def run_turn(message: str, shop: Shop, history: list[dict[str, str]], image: str
     shop.state = {k: v for k, v in shop.state.items() if k in STATE_KEYS}
     shop.lang = detect_language(message, shop.state.get("lang"))
     shop.state["lang"] = shop.lang
+    shop.heard = hear(message, shop.words)
+    if not quick:
+        shop.state["word"] = None if shop.state.get("waiting") == "problem" else shop.state.get("word")  # learn only from a tapped answer
+    # A different crop starts a new problem, unless we had just asked which crop it is
+    if shop.heard.crop and shop.heard.crop != shop.state.get("crop") and shop.state.get("waiting") != "crop":
+        shop.state["problem"] = None
 
     if bill:
         reply, mode = shop.bill([{"product": str(bill.get("product") or ""), "quantity": float(bill.get("quantity") or 0)}]), "quick"
+    elif not image and (settled := settle(message, shop)):
+        reply, mode = settled, "quick"
     elif image:
         reply, mode = photo_turn(image, message, shop, started)
     else:
         shop.state.pop("photo", None)
+        if shop.state.get("waiting") not in ("problem", "crop"):
+            shop.state.update(pending=None, word=None)
         if quick:
             reply = basic_turn(message, shop)
             if reply != shop.say("unclear"):
                 return finish(shop, reply, "quick")
-            shop.cards, shop.actions, shop.chips = [], [], []
+            shop.cards, shop.actions, shop.chips, shop.asked = [], [], [], ""
         reply, mode = (smart_turn(message, shop, history, started), "smart") if api_key() else (None, "basic")
         if reply is None:
             reply, mode = basic_turn(message, shop), "basic"
@@ -456,5 +496,5 @@ def run_turn(message: str, shop: Shop, history: list[dict[str, str]], image: str
 def finish(shop: Shop, reply: str, mode: str) -> dict[str, Any]:
     return {
         "reply": reply, "lang": shop.lang, "cards": shop.cards, "actions": shop.actions, "chips": shop.chips,
-        "state": shop.state, "mode": mode,
+        "state": shop.state, "mode": mode, "learned": shop.learned,
     }

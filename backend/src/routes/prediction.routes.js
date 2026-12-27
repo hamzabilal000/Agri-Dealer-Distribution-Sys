@@ -16,6 +16,9 @@ const chatLimiter = rateLimit({
 router.use(protect);
 router.get('/info', c.getInfo);
 router.post('/agent-chat', chatLimiter, c.agentChat);
+router.post('/wrong', c.reportWrong);
+router.get('/notes', c.getNotes);
+router.put('/notes/:id', c.updateNote);
 router.post('/seed-agronomy-stock', c.seedAgronomyStock);
 
 module.exports = router;

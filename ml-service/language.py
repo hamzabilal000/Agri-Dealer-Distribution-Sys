@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from typing import NamedTuple
+
 from rapidfuzz import fuzz
 
 # ── Crops and problems, with the names people really use ────────────────────
@@ -160,19 +162,32 @@ def same_name(a: str, b: str) -> float:
     return score
 
 
-def _best_alias(text: str, table: dict[str, dict[str, object]], cutoff: float = 84) -> str | None:
-    words = text.split()
-    best: tuple[float, int, str] | None = None
+class Match(NamedTuple):
+    name: str
+    score: float
+    start: int
+    n: int
+
+
+def find_all(text: str, table: dict[str, dict[str, object]], cutoff: float = 84) -> list[Match]:
+    """Every name in the text. A longer name wins its words, so "gulabi sundi" is not also "sundi"."""
+    words = clean(text).split()
+    hits = []
     for name, info in table.items():
         for alias in info["alias"]:  # type: ignore[union-attr]
             alias = clean(alias)
             n = len(alias.split())
             for i in range(len(words) - n + 1):
                 score = similar(" ".join(words[i:i + n]), alias)
-                # A longer name wins, so "gulabi sundi" beats "sundi"
-                if score >= cutoff and (best is None or (n, score) > (best[1], best[0])):
-                    best = (score, n, name)
-    return best[2] if best else None
+                if score < 100 and n == 1 and words[i] in _COMMON | _ROMAN_HINTS | _ENGLISH_HINTS:
+                    continue  # "haan" is yes, not a misspelled dhaan (rice)
+                if score >= cutoff:
+                    hits.append(Match(name, score, i, n))
+    chosen: list[Match] = []
+    for hit in sorted(hits, key=lambda m: (-m.n, -m.score)):
+        if all(hit.start + hit.n <= c.start or c.start + c.n <= hit.start for c in chosen):
+            chosen.append(hit)
+    return chosen
 
 
 def find_kind(text: str) -> str | None:
@@ -189,11 +204,13 @@ _KIND_WORDS = {clean(n) for names in KINDS.values() for n in names}
 
 def find_crop(text: str) -> str | None:
     # "keera" (insect) is one letter away from "kheera" (cucumber), so take such words out first
-    return _best_alias(" ".join(w for w in clean(text).split() if w not in _KIND_WORDS), CROPS)
+    found = find_all(" ".join(w for w in clean(text).split() if w not in _KIND_WORDS), CROPS)
+    return found[0].name if found else None
 
 
 def find_problem(text: str) -> str | None:
-    return _best_alias(clean(text), PROBLEMS)
+    found = find_all(text, PROBLEMS)
+    return found[0].name if found else None
 
 
 def local_name(table: dict[str, dict[str, object]], name: str, lang: str) -> str:
@@ -294,3 +311,34 @@ def detect_language(text: str, previous: str | None = None) -> str:
     if any(clean(str(i["roman"])) in clean(text) for i in (*CROPS.values(), *PROBLEMS.values()) if len(str(i["roman"])) > 3):
         return "roman"
     return "en" if len(words) >= 2 else "roman"
+
+
+# ── Ordinary words ──────────────────────────────────────────────────────────
+# Anything outside these lists, the names above and numbers is a word we do not know yet.
+_COMMON = {clean(w) for w in """
+yehi yahi wohi wahi isko usko isay usay isse usse inko unko sath saath wagera waghera sirf bas acha achha han haan bilkul sahi mtlb matlab lag lagi laga lage lagay lagne lg lgg lgi lga gyi gai gaye gae gya chuka chuki hua hui hue huay hogaya hogyi hogai hota hoti hote ho raha rahi rahay rahe hain hen
+liye lye lia lie wala wali walay wale bhi hi to tou ab abhi phir fir jab tab agar lekin magar kyun kyu kab kahan kidhar koi kuch bohat bahut boht zyada ziada thora
+thori kaafi pura poora puri poori sara sari aadha har aik ek do teen char problem masla masly maslay masail bemari beemari bimari bemariyan ilaj ilaaj dawa dawai dawaai
+dawaiyan medicine spray sprey treatment solution dose dosage miqdaar miqdar khurak qeemat price rate bill botal packet kitna kitni kitne konsa konsi kaunsi kaunsa
+batao bataen batayen btao btaen batain bta de dein den dedo dijiye chahiye chahye chaiye zaroorat madad help please plz sir bhai jaan saab sahib janab jee ji haan han
+fasal fasl faslon crop crops khet kheton paudа pauda pauday paude poda poday podon plant plants patta pattay patte patton paton leaf leaves tana tanay tane jar jaron
+phal phool daana daanay danay sitta sittay chhota chhoti chota bara bari naya nayi purana upar neeche andar bahar taraf jaisa jaisi jaise rang safed kala kali kalay
+theek thik sahi ghalat galat kharab khrab khraab sakht halka tez bohot kal aaj subah shaam raat din dino hafte mahina pani paani khad mausam barish garmi sardi
+zameen zamin rakba acre killa kanal marla mein main mn may meein mei men se say sy ko ka ki ke ky k par pr pe p aur or r ya na nahi nai ne ny
+meri mera mere hamari hamara apni apna aap ap tum us is in un ye yeh wo woh jo kya kia kiya kr kar karo karun karen karein karna krna krun kren kro krta karta
+kha rahe rha rhi rhe dekho dekhna dekha nazar aa aya aayi aye aata aati ata ati hy he ha h hai lagta lagti bana banao sakta sakti sakte par
+the a an is are was were has have had having my your our it its this that there in on at of for with and or but i we you he she they what which how why when where
+can could should would will do does did get got give me tell best good bad some any all very much many more most need want use used using also not no yes
+problem issue disease pest attack attacked affected damaged damage found seen look looks looking turning turned becoming getting field farm farmer land acre acres
+کی کا کے کو میں پر سے ہے ہیں ہو گئی گیا گئے لگ لگی لگا لگے رہی رہا رہے اور یا بھی تو اب کیا کون کونسی کونسا کیسے کتنی کتنا کتنے کیوں کب یہ وہ اس ان جو نہیں نہ
+میری میرا میرے ہماری ہمارا اپنی فصل کھیت پودا پودے پتا پتے پتوں پتہ تنا تنے جڑ جڑیں دوا دوائی دوای سپرے علاج بیماری مسلہ مسیلہ بتاو بتاییں بتاییے دیں دو کریں کرو کرنا کروں
+چاہیے ضرورت مدد بہت زیادہ کم تھوڑا سارا ساری پورا پوری آج کل صبح شام دن پانی کھاد زمین نے کچھ کوی ایک لیے والا والی والے جی ہاں نظر آ یہی وہی اسکو اسے ساتھ بس اچھا بالکل مطلب رہے ہوی ہوا ہوے جیسے جیسا
+""".split()}
+
+
+def is_common_word(word: str) -> bool:
+    if len(word) < 3 or not re.search(r"[^\W\d_]", word) or word in _LAND_WORDS or word in _PACK_WORDS or word in _NUMS or word in _MULTI:
+        return True
+    if word in _COMMON or word in _ROMAN_HINTS or word in _ENGLISH_HINTS:
+        return True
+    return len(word) >= 4 and any(similar(word, c) >= 88 for c in _COMMON)

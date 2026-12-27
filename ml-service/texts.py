@@ -27,6 +27,22 @@ T: dict[str, dict[str, str]] = {
         "en": "There are different kinds of fungus, and each needs its own medicine. What do you see on the {crop}?",
         "roman": "Ulli (phaphoondi) kai qisam ki hoti hai aur har aik ki dawai alag hai. {crop} par kya nazar aa raha hai?",
         "ur": "اُلی (پھپھوندی) کئی قسم کی ہوتی ہے اور ہر ایک کی دوا الگ ہے۔ {crop} پر کیا نظر آ رہا ہے؟"},
+    "ask_unknown": {
+        "en": "I do not know the word \"{word}\". What do you see on the {crop}?",
+        "roman": "Mujhe \"{word}\" ka matlab nahi pata. {crop} par kya nazar aa raha hai?",
+        "ur": "مجھے \"{word}\" کا مطلب نہیں پتا۔ {crop} پر کیا نظر آ رہا ہے؟"},
+    "ask_which": {
+        "en": "You wrote more than one. Which one first?",
+        "roman": "Aap ne aik se zyada likhe hain. Pehle kaun sa?",
+        "ur": "آپ نے ایک سے زیادہ لکھے ہیں۔ پہلے کون سا؟"},
+    "check": {
+        "en": "I want to be sure before I give a medicine. Is this what you mean?",
+        "roman": "Dawai batane se pehle pakka kar loon. Kya aap ka matlab yeh hai?",
+        "ur": "دوا بتانے سے پہلے پکا کر لوں۔ کیا آپ کا مطلب یہ ہے؟"},
+    "check_photo": {
+        "en": "From the photo it looks like this, but I am not sure. Do you see the same in the field?",
+        "roman": "Photo se yeh lagta hai, lekin pakka nahi. Kya khet mein bhi yehi nazar aa raha hai?",
+        "ur": "تصویر سے یہ لگتا ہے، لیکن پکا نہیں۔ کیا کھیت میں بھی یہی نظر آ رہا ہے؟"},
     "ask_insect": {
         "en": "Which insect is on the {crop}?",
         "roman": "{crop} par kaun sa keera hai?",
@@ -60,10 +76,6 @@ T: dict[str, dict[str, str]] = {
         "en": "{crop}: {problem}. The right medicine is not in your shop right now.",
         "roman": "{crop}: {problem}. Is ki sahi dawai abhi aap ki dukan mein nahi hai.",
         "ur": "{crop}: {problem}۔ اس کی صحیح دوا ابھی آپ کی دکان میں نہیں ہے۔"},
-    "treat_maybe": {
-        "en": "It may be {problem} on {crop}, but I am not fully sure. Check the field before you sell.",
-        "roman": "{crop} par shayad {problem} hai, lekin pakka nahi. Bechne se pehle khet mein dekh lein.",
-        "ur": "{crop} پر شاید {problem} ہے، لیکن پکا نہیں۔ بیچنے سے پہلے کھیت میں دیکھ لیں۔"},
     "unknown_problem": {
         "en": "I do not have a safe medicine for this problem. Please ask an agriculture officer.",
         "roman": "Is maslay ki mehfooz dawai mere paas nahi hai. Zaraat ke afsar se poochein.",
@@ -187,6 +199,9 @@ LABELS: dict[str, dict[str, str]] = {
     "chip_khata": {"en": "Who owes money?", "roman": "Udhaar kis kis ka hai?", "ur": "ادھار کس کس کا ہے؟"},
     "chip_low": {"en": "Low stock", "roman": "Kam stock dikhao", "ur": "کم سٹاک دکھاؤ"},
     "chip_not_crop": {"en": "Not a crop", "roman": "Fasal nahi hai", "ur": "فصل نہیں ہے"},
+    "chip_yes": {"en": "Yes, this", "roman": "Haan, yehi hai", "ur": "ہاں، یہی ہے"},
+    "chip_no": {"en": "No", "roman": "Nahi", "ur": "نہیں"},
+    "chip_other_crop": {"en": "Different crop", "roman": "Fasal aur hai", "ur": "فصل اور ہے"},
     "chip_other": {"en": "Something else", "roman": "Kuch aur", "ur": "کچھ اور"},
 }
 

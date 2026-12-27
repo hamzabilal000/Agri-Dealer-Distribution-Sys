@@ -8,6 +8,7 @@ const Sale = require('../models/Sale');
 const Payable = require('../models/Payable');
 const Branch = require('../models/Branch');
 const StockLog = require('../models/StockLog');
+const AiNote = require('../models/AiNote');
 
 // Only what the assistant needs. Cost prices, CNIC numbers and addresses never leave the backend.
 const INVENTORY_FIELDS = 'productName companyName packagingSize activeIngredient chemicalType targetCrops targetIssues dosePerAcreValue dosePerAcreUnit safetyNotes expiryDate salePricePerUnit quantity unit lowStockThreshold isActive';
@@ -65,8 +66,8 @@ async function loadShop(req) {
 exports.getInfo = async (req, res) => {
   try {
     const bf = req.branchId ? { branchId: req.branchId } : {};
-    const [info, stockCount] = await Promise.all([requestInfo(), Inventory.countDocuments({ isActive: true, ...bf })]);
-    res.json({ success: true, smart: info.smart, crops: info.crops, stockCount });
+    const [info, stockCount, newNotes] = await Promise.all([requestInfo(), Inventory.countDocuments({ isActive: true, ...bf }), AiNote.countDocuments({ status: 'new' })]);
+    res.json({ success: true, smart: info.smart, stockCount, newNotes });
   } catch (error) { sendError(res, error); }
 };
 
@@ -78,11 +79,59 @@ exports.agentChat = async (req, res) => {
 
     const turns = (Array.isArray(history) ? history : []).slice(-8)
       .map((t) => ({ role: t?.role === 'assistant' ? 'assistant' : 'user', content: String(t?.content || '').slice(0, 1500) }));
-    const shop = await loadShop(req);
+    const [shop, words] = await Promise.all([
+      loadShop(req),
+      AiNote.find({ kind: 'word', status: 'approved' }).select('phrase problem -_id').limit(1000).lean(),
+    ]);
     const answer = await requestAgentChat({
-      ...shop, message: text, history: turns, image_base64: imageBase64, bill: bill ? { product: String(bill.product), quantity: Number(bill.quantity) || 0 } : null, quick: Boolean(quick), state: state && typeof state === 'object' ? state : {},
+      ...shop, words, message: text, history: turns, image_base64: imageBase64, bill: bill ? { product: String(bill.product), quantity: Number(bill.quantity) || 0 } : null, quick: Boolean(quick), state: state && typeof state === 'object' ? state : {},
     });
-    res.json(answer);
+    const { learned, ...reply } = answer;
+    if (learned?.phrase && learned?.problem) {
+      // Saved for the owner to look at. It changes nothing until he approves it.
+      const asked = turns.filter((t) => t.role === 'user').map((t) => t.content).reverse().find((c) => c.toLowerCase().includes(learned.phrase.toLowerCase()));
+      await AiNote.updateOne(
+        { kind: 'word', phrase: learned.phrase.toLowerCase(), problem: learned.problem },
+        { $inc: { count: 1 }, $set: { question: (asked || text).slice(0, 500), askedBy: req.user.username }, $setOnInsert: { status: 'new' } },
+        { upsert: true }
+      );
+    }
+    res.json(reply);
+  } catch (error) { sendError(res, error); }
+};
+
+// "Ghalat hai" under an answer
+exports.reportWrong = async (req, res) => {
+  try {
+    const { question = '', answer = '' } = req.body;
+    if (!String(answer).trim()) throw httpError(400, 'Nothing to report.');
+    await AiNote.create({ kind: 'wrong', question: String(question).slice(0, 500), answer: String(answer).slice(0, 500), askedBy: req.user.username, count: 1 });
+    res.status(201).json({ success: true, message: 'Reported.' });
+  } catch (error) { sendError(res, error); }
+};
+
+exports.getNotes = async (req, res) => {
+  try {
+    const [fresh, approved] = await Promise.all([
+      AiNote.find({ status: 'new' }).sort({ updatedAt: -1 }).limit(200).lean(),
+      AiNote.find({ kind: 'word', status: 'approved' }).sort({ phrase: 1 }).limit(1000).lean(),
+    ]);
+    res.json({ success: true, fresh, approved });
+  } catch (error) { sendError(res, error); }
+};
+
+exports.updateNote = async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!['approved', 'rejected'].includes(status)) throw httpError(400, 'Invalid status.');
+    const note = await AiNote.findById(req.params.id);
+    if (!note) throw httpError(404, 'Not found.');
+    if (status === 'approved' && note.kind !== 'word') throw httpError(400, 'Only a word can be approved.');
+    // One word has one meaning: approving a new meaning replaces the old one
+    if (status === 'approved') await AiNote.updateMany({ kind: 'word', phrase: note.phrase, _id: { $ne: note._id } }, { status: 'rejected' });
+    note.status = status;
+    await note.save();
+    res.json({ success: true, message: status === 'approved' ? 'Word approved.' : 'Removed.' });
   } catch (error) { sendError(res, error); }
 };
 

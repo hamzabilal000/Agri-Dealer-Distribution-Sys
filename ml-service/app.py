@@ -44,6 +44,7 @@ class ChatRequest(BaseModel):
     message: str = Field(default="", max_length=2000)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
     state: dict[str, Any] = Field(default_factory=dict)
+    words: list[dict[str, str]] = Field(default_factory=list, max_length=1000)
     bill: dict[str, Any] | None = None
     quick: bool = False
     image_base64: str | None = Field(default=None, max_length=14_000_000)
@@ -73,5 +74,5 @@ def catalog_seed_template() -> dict[str, Any]:
 def agent_chat(p: ChatRequest) -> dict[str, Any]:
     if not p.message.strip() and not p.image_base64 and not p.bill:
         raise HTTPException(status_code=400, detail="Write a message or add a photo.")
-    shop = Shop(name=p.shop_name, inventory=p.inventory, customers=p.customers, stats=p.stats, receivables=p.receivables, state=dict(p.state))
+    shop = Shop(name=p.shop_name, inventory=p.inventory, customers=p.customers, stats=p.stats, receivables=p.receivables, state=dict(p.state), words=p.words)
     return {"success": True, **run_turn(p.message.strip(), shop, p.history, p.image_base64, p.bill, p.quick)}

@@ -35,8 +35,9 @@ def basic_mode(monkeypatch):
         vision_classifier.load()
 
 
-def ask(message, state=None, image=None, inventory=CATALOG, history=()):
-    return agent.run_turn(message, Shop(name="Test", inventory=inventory, customers=CUSTOMERS, receivables=OWED, state=dict(state or {})), list(history), image)
+def ask(message, state=None, image=None, inventory=CATALOG, history=(), words=(), quick=False):
+    shop = Shop(name="Test", inventory=inventory, customers=CUSTOMERS, receivables=OWED, state=dict(state or {}), words=list(words))
+    return agent.run_turn(message, shop, list(history), image, quick=quick)
 
 
 def picture(color=(60, 140, 50)):
@@ -224,10 +225,12 @@ def test_tree_photo_gets_no_medicine(gemini):
     assert answer["reply"] == T["other_plant"]["roman"] and answer["cards"] == [] and answer["mode"] == "smart"
 
 
-def test_crop_photo_shows_a_card_marked_not_sure(gemini):
+def test_unsure_photo_asks_before_any_medicine(gemini):
     gemini(photo_answer=PhotoCheck(subject="crop_pest", clear=True, crop="cotton", problem="whitefly", confidence=0.7))
-    card = ask("", image=picture())["cards"][0]
-    assert card["sure"] is False and card["medicine"]["name"] == "Polo 500 SC"
+    answer = ask("", image=picture())
+    assert [c["type"] for c in answer["cards"]] == ["check"]
+    assert ask("Haan, yehi hai", answer["state"])["cards"][0]["medicine"]["name"] == "Polo 500 SC"
+    assert ask("Nahi", answer["state"])["cards"] == []
 
 
 def test_smart_bill_has_all_products(gemini):
@@ -290,15 +293,97 @@ def test_insect_word_is_not_cucumber():
     assert ask("chawal mein keera hai")["chips"]
 
 
-def test_model_is_corrected_when_it_changes_the_problem(gemini):
-    gemini(tool("recommend_treatment", crop="Wheat", problem="Aphid"), tool("recommend_treatment", crop="Wheat", problem="Yellow Rust"), AIMessage("Yeh dawai dein."))
-    cards = ask("gandum mein peeli kungi hai")["cards"]
-    assert [c["problem"] for c in cards] == ["Peeli kungi"]
-
-
 def test_every_button_is_understood_when_tapped():
     from language import CROPS, PROBLEMS, local_name
     for lang in ("en", "roman", "ur"):
         assert all(find_crop(local_name(CROPS, c, lang)) == c for c in CROPS), lang
         wrong = [p for p in PROBLEMS if find_problem(local_name(PROBLEMS, p, lang)) != p]
         assert wrong == [], lang
+
+
+# ── The gate: no medicine unless the user's own words or his "yes" support it ──
+# message -> the only (crop, problem) that may be answered at once. None: the app must ask.
+MESSAGES = {
+    "kpas pe sfed mkhi 5 kila": ("Cotton", "Whitefly"),
+    "کپاس پر سفید مکھی ہے": ("Cotton", "Whitefly"),
+    "gandum mein peeli kungi aa gyi hai": ("Wheat", "Yellow Rust"),
+    "wheat has yellow rust what to spray": ("Wheat", "Yellow Rust"),
+    "aloo ko pichheta jhulsa lag gya": ("Potato", "Late Blight"),
+    "makai mein sundi hai": ("Maize", "Bollworm"),
+    "chawal mein tane ki sundi hai": ("Rice", "Stem Borer"),
+    "safed makhi se kapas ke pattay peele ho gaye": ("Cotton", "Whitefly"),
+    # fungus or insect, but which one?
+    "chawal ki fasal meein ulli lgg gyi hai": None, "چاول میں اُلی لگ گئی ہے": None, "kapas mein keera hai": None, "gandum fungus": None,
+    # words nobody taught us
+    "chawal mein tokka lag gya hai": None, "kapas ko jhooti lag gai": None, "gandum mein kanji lagi hai": None, "کپاس کو ٹوکہ لگ گیا ہے": None,
+    "gannay ko ghora makhi lagi hai": None, "makai ka pauda bona reh gya": None, "rice crop has sogatella": None,
+    # not said, said "not", or said two
+    "kapas mein safed makhi nahi hai kuch aur hai": None, "kapas mein sundi aur safed makhi dono": None, "kapas aur gandum mein masla hai": None,
+    "meri fasal kharab ho rahi hai": None, "gandum theek nahi lag rahi": None, "safed makhi ka ilaj": None, "dawai batao": None,
+}
+
+
+def medicine_cards(answer):
+    return [(c["crop"], c["problem"]) for c in answer["cards"] if c["type"] == "treatment"]
+
+
+@pytest.mark.parametrize("text", MESSAGES)
+def test_a_wrong_model_can_never_show_a_wrong_medicine(text, gemini):
+    from language import PROBLEMS
+    names = Shop(lang=detect_language(text))
+    allowed = [] if MESSAGES[text] is None else [(names.crop_name(MESSAGES[text][0]), names.problem_name(MESSAGES[text][1]))]
+    basic = ask(text)
+    assert medicine_cards(basic) == allowed
+    assert allowed or basic["chips"], "it must ask something useful"
+    for crop in ("Rice", "Cotton"):
+        for problem in [*PROBLEMS, "Something New"]:
+            gemini(tool("recommend_treatment", crop=crop, problem=problem), AIMessage("Virtako 40 g fi killa dein. Confirm daba dein."), AIMessage("ok"))
+            smart = ask(text)
+            assert medicine_cards(smart) in ([], allowed), (crop, problem)
+            assert "Virtako" not in smart["reply"] or medicine_cards(smart), (crop, problem, smart["reply"])
+
+
+def test_model_may_not_give_advice_without_a_card(gemini):
+    for advice in ("Nativo 65 gram fi killa spray karein.", "Is par 200 ml dawai dalein.", "Tebuconazole best rahega."):
+        gemini(AIMessage(advice))
+        answer = ask("chawal ka koi masla ho to kya karun")
+        assert answer["cards"] == [] and advice not in answer["reply"] and answer["chips"]
+
+
+def test_old_topic_is_not_used_for_a_new_unknown_word(gemini):
+    state = ask("kapas par safed makhi 5 killa")["state"]
+    gemini(tool("recommend_treatment", crop="Cotton", problem="Whitefly"), AIMessage("ok"))
+    answer = ask("ab isko tokka lag gya hai", state)
+    assert medicine_cards(answer) == [] and answer["cards"][0]["type"] == "check" and answer["cards"][0]["word"] == "tokka"
+    gemini(tool("recommend_treatment", crop="Cotton", problem="Whitefly", area_value=10), AIMessage("Yeh lein."))
+    assert medicine_cards(ask("10 killa ke liye kitni", state)) == [("Kapas", "Safed makhi")]
+
+
+def test_new_word_is_learned_only_after_the_user_settles_it(gemini):
+    gemini(tool("recommend_treatment", crop="Rice", problem="Leaf Folder"), AIMessage("ok"))
+    first = ask("chawal mein tokka lag gya hai")
+    assert first["cards"][0]["type"] == "check" and first["learned"] is None
+    yes = ask("Haan, yehi hai", first["state"], quick=True)
+    assert yes["learned"] == {"phrase": "tokka", "problem": "Leaf Folder"} and medicine_cards(yes)
+    no = ask("Nahi", first["state"], quick=True)
+    assert no["learned"] is None and no["cards"] == []
+    picked = ask("Tane ki sundi", no["state"], quick=True)
+    assert picked["learned"] == {"phrase": "tokka", "problem": "Stem Borer"}
+
+
+def test_approved_word_works_without_asking():
+    words = [{"phrase": "tokka", "problem": "Leaf Folder"}]
+    assert medicine_cards(ask("chawal mein tokka lag gya hai", words=words)) == [("Chawal", "Patta lapait sundi")]
+    assert medicine_cards(ask("chawal mein tokka nahi hai", words=words)) == []
+
+
+def test_wrong_answer_button():
+    state = ask("kapas par safed makhi 5 killa")["state"]
+    answer = ask("Ghalat hai", state, quick=True)
+    assert answer["cards"] == [] and answer["chips"]
+
+
+def test_basic_mode_asks_about_a_new_word_not_the_old_problem():
+    state = ask("chawal par blast hai 2 killa")["state"]
+    answer = ask("chawal mein lapaita lag gya hai", state)
+    assert answer["cards"] == [] and "lapaita" in answer["reply"]

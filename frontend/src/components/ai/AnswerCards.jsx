@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { HiOutlineExclamation, HiOutlineCheckCircle, HiOutlineChevronDown, HiOutlineShieldExclamation } from 'react-icons/hi'
+import { HiOutlineQuestionMarkCircle, HiOutlineCheckCircle, HiOutlineChevronDown, HiOutlineShieldExclamation } from 'react-icons/hi'
 import { words, unitName, money, textDir } from './labels.js'
 
 const box = 'bg-white rounded-xl border border-gv-border shadow-sm overflow-hidden'
@@ -10,7 +10,7 @@ function Shell({ lang, className = '', children }) {
 }
 
 // ── Crop problem: what it is, which medicine, how much, what it costs ──
-function TreatmentCard({ card, onBill, busy }) {
+function TreatmentCard({ card, onBill, onWrong, busy }) {
   const [showOthers, setShowOthers] = useState(false)
   const t = words(card.lang)
   const [medicine, setMedicine] = useState(card.medicine)
@@ -23,11 +23,6 @@ function TreatmentCard({ card, onBill, busy }) {
       <div className="px-4 pt-4 pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-black text-gv-text">{card.crop}: {card.problem}</h3>
-          {!card.sure && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
-              <HiOutlineExclamation className="w-3.5 h-3.5" />{t.notSure}
-            </span>
-          )}
         </div>
         <p className="mt-1 text-sm text-gv-muted leading-relaxed">{card.what}</p>
       </div>
@@ -90,6 +85,10 @@ function TreatmentCard({ card, onBill, busy }) {
           <span><strong>{t.warning}:</strong> {card.warning}</span>
         </p>
       </div>
+
+      {onWrong && (
+        <button type="button" disabled={busy} onClick={onWrong} className="mx-4 mb-4 text-sm font-semibold text-red-700 underline underline-offset-4 disabled:opacity-60">{t.wrong}</button>
+      )}
 
       {others.length > 0 && (
         <div className="border-t border-gv-border">
@@ -165,8 +164,25 @@ function Rows({ rows }) {
   )
 }
 
-export function AnswerCard({ card, onBill, busy }) {
-  if (card.type === 'treatment') return <TreatmentCard card={card} onBill={onBill} busy={busy} />
+// ── What we understood. The yes / no buttons come below it, and no medicine is shown yet ──
+function CheckCard({ card }) {
+  return (
+    <Shell lang={card.lang} className="ring-2 ring-amber-300">
+      <div className="flex items-start gap-3 px-4 py-4">
+        <HiOutlineQuestionMarkCircle className="w-7 h-7 shrink-0 text-amber-600" />
+        <div>
+          {card.word && <p className="text-xs text-gv-muted"><bdi>&quot;{card.word}&quot;</bdi> =</p>}
+          <h3 className="text-lg font-black text-gv-text leading-snug">{card.crop}: {card.problem}</h3>
+          <p className="mt-1 text-sm text-gv-muted leading-relaxed">{card.what}</p>
+        </div>
+      </div>
+    </Shell>
+  )
+}
+
+export function AnswerCard({ card, onBill, onWrong, busy }) {
+  if (card.type === 'check') return <CheckCard card={card} />
+  if (card.type === 'treatment') return <TreatmentCard card={card} onBill={onBill} onWrong={onWrong} busy={busy} />
   if (card.type === 'stock') return <StockCard card={card} />
   if (card.type === 'khata') return <KhataCard card={card} />
   if (card.type === 'summary') return <Shell lang={card.lang}><Rows rows={card.rows} /></Shell>

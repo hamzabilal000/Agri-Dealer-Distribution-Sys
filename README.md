@@ -31,9 +31,13 @@ cd frontend   && npm install && npm run dev
 
 1. **Photo:** Gemini first says what the photo shows. A tree, person or object is refused. Only a real crop goes on,
    and the trained model gives a second opinion. When the two do not agree, the answer is marked "not sure".
-2. **Medicine:** comes only from the shop's own stock, must contain the right active ingredient, and is never an expired one.
-3. **Dose and price:** calculated in code, never by the language model. An unknown dose shows "see label".
-4. **Bills, payments, stock and prices:** prepared as a card. Nothing is saved until Confirm is pressed.
+2. **Understanding (the gate in `ml-service/shop.py`, `treat`):** a medicine is shown only when the user's own words clearly name the
+   crop and the problem, or when the user taps "yes" on a question. Gemini's guess alone is never enough.
+   An unknown word, "ulli" (only "fungus"), "keera" (only "insect"), "nahi", or two problems at once always lead to a question.
+3. **Learning:** when a user explains a new local word, it is listed under "New words". It is used only after somebody approves it.
+4. **Medicine:** comes only from the shop's own stock, must contain the right active ingredient, and is never an expired one.
+5. **Dose and price:** calculated in code, never by the language model. An unknown dose shows "see label".
+6. **Bills, payments, stock and prices:** prepared as a card. Nothing is saved until Confirm is pressed.
 
 ## Tests
 

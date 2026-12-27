@@ -12,13 +12,14 @@ from typing import Any
 
 from agronomy_kb import GROUPS, find_medicines, market_options, problem_group, stock_flags
 from dosage import ACRES_PER_UNIT
+from hearing import Heard
 from language import CROPS, PROBLEMS, clean, local_name, same_name
 from texts import label, money, say
 
 COMMON_PROBLEMS = {
     "Cotton": ["Whitefly", "Jassid", "Pink Bollworm", "Leaf Curl Virus", "Mealybug", "Root Rot"],
     "Wheat": ["Yellow Rust", "Brown Rust", "Aphid", "Smut", "Yellowing", "Root Rot"],
-    "Rice": ["Stem Borer", "Leaf Blast", "Bacterial Leaf Blight", "Leaf Spot", "Yellowing"],
+    "Rice": ["Stem Borer", "Leaf Folder", "Leaf Blast", "Brown Spot", "Sheath Blight", "Yellowing"],
     "Maize": ["Fall Armyworm", "Stem Borer", "Leaf Spot", "Yellowing"],
     "Sugarcane": ["Stem Borer", "Red Rot", "Rust", "Yellowing"],
     "Potato": ["Late Blight", "Early Blight", "Aphid"],
@@ -52,6 +53,10 @@ class Shop:
     receivables: dict[str, Any] = field(default_factory=dict)
     payables: dict[str, Any] = field(default_factory=dict)
     state: dict[str, Any] = field(default_factory=dict)
+    words: list[dict[str, str]] = field(default_factory=list)  # local words the owner approved
+    heard: Heard = field(default_factory=Heard)
+    asked: str = ""                                            # the question we need answered before going on
+    learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
     cards: list[dict[str, Any]] = field(default_factory=list)
     actions: list[dict[str, Any]] = field(default_factory=list)
@@ -125,36 +130,100 @@ class Shop:
     # ── Crops ──
     def ask_crop(self, photo: bool = False) -> str:
         self.state["waiting"] = "crop"
-        for c in MAIN_CROPS[:7]:
+        for c in self.heard.crops or MAIN_CROPS[:7]:
             self.chip(self.crop_name(c))
         if photo:
             self.chip(label("chip_not_crop", self.lang))
-        return self.say("ask_crop_photo" if photo else "ask_crop")
+        self.asked = self.say("ask_which" if self.heard.crops else "ask_crop_photo" if photo else "ask_crop")
+        return self.asked
 
-    def ask_problem(self, crop: str, photo: bool = False, kind: str | None = None) -> str:
-        self.state.update(crop=crop, waiting="problem", problem=None, kind=None)
-        options = BY_KIND[kind].get(crop, BY_KIND[kind][""]) if kind in BY_KIND else COMMON_PROBLEMS.get(crop, OTHER_CROPS)
+    def ask_problem(self, crop: str, photo: bool = False, kind: str | None = None, word: str = "", options: list[str] | None = None) -> str:
+        """Buttons describe what can be SEEN on the plant, so the user does not need to know a disease name."""
+        self.state.update(crop=crop, waiting="problem", problem=None, kind=None, pending=None)
+        if word:
+            self.state["word"] = word
+        if not options:
+            options = BY_KIND[kind].get(crop, BY_KIND[kind][""]) if kind in BY_KIND else COMMON_PROBLEMS.get(crop, OTHER_CROPS)
         for p in options:
             self.chip(self.problem_name(p))
+        crop_l = self.crop_name(crop)
         if kind in BY_KIND:
-            return self.say(f"ask_{kind}", crop=self.crop_name(crop))
-        return self.say("ask_problem_photo" if photo else "ask_problem", crop=self.crop_name(crop))
+            self.asked = self.say(f"ask_{kind}", crop=crop_l)
+        elif word:
+            self.asked = self.say("ask_unknown", word=word, crop=crop_l)
+        else:
+            self.asked = self.say("ask_problem_photo" if photo else "ask_problem", crop=crop_l)
+        return self.asked
 
-    def treatment(self, crop: str, problem: str, area_value: float | None = None, area_unit: str | None = None, sure: bool = True) -> str:
-        """Adds the treatment card. Returns the sentence that goes above it."""
+    def check(self, crop: str, problem: str, word: str = "", photo: bool = False) -> str:
+        """Says back what we understood and waits for yes or no. No medicine on this card."""
+        group = problem_group(problem)
+        if group in ("unknown", "healthy"):
+            return self.ask_problem(crop, word=word)
+        crop_known = self.state.get("crop") == crop or (self.heard.crop == crop and self.heard.crop_sure)
+        self.state.update(pending={"crop": crop, "problem": problem}, waiting="confirm", word=word or None)
+        self.cards.append({"type": "check", "lang": self.lang, "crop": self.crop_name(crop), "problem": self.problem_name(problem),
+                           "word": word, "what": GROUPS[group]["what"][self.lang]})
+        self.chip(label("chip_yes", self.lang))
+        self.chip(label("chip_no", self.lang))
+        if not crop_known:
+            self.chip(label("chip_other_crop", self.lang))
+        self.asked = self.say("check_photo" if photo else "check")
+        return self.asked
+
+    def treat(self, crop: str, problem: str, area_value: float | None = None, area_unit: str | None = None) -> str:
+        """The gate in front of every medicine. crop and problem are what the rules or Gemini BELIEVE the user means.
+
+        They pass only when the user's own words say the same, or when it was already settled earlier in this
+        chat and the new message brings no unknown word. In every other case the user is asked.
+        """
+        h, state = self.heard, self.state
+        if h.crops and len(h.crops) > 1:
+            return self.ask_crop()
+        if h.crop and h.crop_sure and h.crop != crop:
+            self.heard.crops = [h.crop, crop]
+            return self.ask_crop()
+        if h.problems:
+            return self.ask_problem(crop, options=h.problems)
+        if h.kind and not h.problem:
+            return self.ask_problem(crop, kind=h.kind)
+
+        crop_ok = (h.crop == crop and h.crop_sure) or (not h.crop and state.get("crop") == crop)
+        if h.problem and h.problem_sure:
+            if problem_group(h.problem) != problem_group(problem):
+                return self.ask_problem(crop, options=[h.problem, problem])
+            problem, problem_ok = h.problem, True  # the user's own word is more exact than the model's
+        else:
+            problem_ok = not h.problem and not h.unknown and state.get("problem") == problem
+        if crop_ok and problem_ok:
+            return self.treatment(crop, problem, area_value, area_unit)
+        return self.check(crop, problem, word="" if h.problem else h.unknown)
+
+    def answer_check(self, yes: bool) -> str:
+        pending = self.state.get("pending") or {}
+        crop, problem = str(pending.get("crop") or ""), str(pending.get("problem") or "")
+        self.state["pending"] = None
+        if not crop or not problem:
+            return self.ask_crop()
+        return self.treatment(crop, problem) if yes else self.ask_problem(crop)
+
+    def treatment(self, crop: str, problem: str, area_value: float | None = None, area_unit: str | None = None) -> str:
+        """Adds the medicine card. Call only through treat(), answer_check() or a sure photo."""
         group = problem_group(problem)
         crop_l, problem_l = self.crop_name(crop), self.problem_name(problem)
         if group == "healthy":
             return self.say("healthy", crop=crop_l)
         if group == "unknown":
             return self.say("unknown_problem")
+        if self.state.get("word"):
+            self.learned = {"phrase": str(self.state["word"]), "problem": problem}
 
         area_known = bool(area_value or self.state.get("area_value"))
         value = float(area_value or self.state.get("area_value") or 1)
         unit = area_unit if area_value and area_unit in ACRES_PER_UNIT else self.state.get("area_unit") or "killa"
         if not 0 < value <= 100_000:
             value = 1.0
-        self.state.update(crop=crop, problem=problem, sure=sure, waiting=None if area_known else "area")
+        self.state.update(crop=crop, problem=problem, waiting=None if area_known else "area", pending=None, word=None, kind=None)
         if area_known:
             self.state.update(area_value=value, area_unit=unit)
 
@@ -172,7 +241,7 @@ class Shop:
                 notes.append(self.say("short_stock", need=best["dose"]["packs"], have=f"{best['stock']:g}"))
         days = best["phi"] if best else info["phi"]
         self.cards.append({
-            "type": "treatment", "lang": self.lang, "crop": crop_l, "problem": problem_l, "sure": sure,
+            "type": "treatment", "lang": self.lang, "crop": crop_l, "problem": problem_l,
             "what": info["what"][self.lang], "how": info["how"][self.lang],
             "warning": self.say("warning_phi", days=days) if days else self.say("warning"),
             "area": {"value": value, "unit": unit, "known": area_known},
@@ -181,8 +250,6 @@ class Shop:
         if not area_known:
             for n in (1, 2, 5, 10):
                 self.chip(f"{n} killa" if self.lang != "ur" else f"{n} کلہ")
-        if not sure:
-            return self.say("treat_maybe", crop=crop_l, problem=problem_l)
         return self.say("treat_ok" if best else "treat_none", crop=crop_l, problem=problem_l)
 
     # ── Looking things up ──

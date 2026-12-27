@@ -4,6 +4,7 @@ import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutline
 import api from '../services/api.js'
 import { shrinkPhoto } from '../utils/photo.js'
 import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
+import WordsModal from '../components/ai/WordsModal.jsx'
 import CameraModal from '../components/ai/CameraModal.jsx'
 import { textDir } from '../components/ai/labels.js'
 
@@ -20,6 +21,7 @@ export default function AIPrediction() {
   const [messages, setMessages] = useState([])
   const [text, setText] = useState('')
   const [photo, setPhoto] = useState('')
+  const [wordsOpen, setWordsOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [info, setInfo] = useState(null)
@@ -62,7 +64,7 @@ export default function AIPrediction() {
         message, history, quick, bill, state: chatState.current, imageBase64: image || (waitingForCrop && !bill ? lastPhoto.current : null),
       })
       chatState.current = data.state || {}
-      const shown = (data.cards || []).filter((c) => c.type === 'treatment').map((c) => `[shown: ${c.crop}, ${c.problem}, ${c.medicine?.name || 'no medicine in stock'}]`)
+      const shown = (data.cards || []).filter((c) => c.type === 'treatment' || c.type === 'check').map((c) => (c.type === 'check' ? `[asked: ${c.crop}, ${c.problem}?]` : `[shown: ${c.crop}, ${c.problem}, ${c.medicine?.name || 'no medicine in stock'}]`))
       add({ role: 'assistant', text: data.reply, lang: data.lang, cards: data.cards, actions: data.actions, chips: data.chips, memory: [data.reply, ...shown].join(' ') })
     } catch (err) {
       add({ role: 'assistant', failed: true, text: err.response?.data?.message || 'Internet ya AI service ka masla hai. Thori dair baad dobara koshish karein.', retry: { message, image, quick, bill, show } })
@@ -113,6 +115,16 @@ export default function AIPrediction() {
 
   const makeBill = (medicine, quantity) => ask({ bill: { product: medicine.inventory_id, quantity }, show: `${quantity || ''} ${medicine.name}: bill`.trim() })
 
+  // Saves the wrong answer for the owner and asks again what is on the plant
+  const markWrong = (id, card) => {
+    const index = messages.findIndex((m) => m.id === id)
+    const question = messages.slice(0, index).reverse().find((m) => m.role === 'user')?.text || ''
+    api.post('/predict/wrong', { question, answer: `${card.crop}: ${card.problem}, ${card.medicine?.name || 'no medicine'}` }).then(loadInfo).catch(() => {})
+    ask({ message: 'Ghalat hai', quick: true })
+  }
+
+  const closeWords = useCallback(() => { setWordsOpen(false); loadInfo() }, [])
+
   const addSamples = async () => {
     setSeeding(true)
     try {
@@ -125,18 +137,24 @@ export default function AIPrediction() {
 
   return (
     <div className="max-w-3xl mx-auto flex flex-col h-[calc(100dvh-105px)] min-h-[460px]">
-      <div className="flex items-center justify-between gap-3 pb-3">
+      <div className="flex items-center justify-between gap-3 pb-2">
         <div>
           <h1 className="text-2xl font-black text-gv-text">AI Help</h1>
-          {info?.offline && <p className="text-sm font-semibold text-red-600">AI service is not running</p>}
-          {info && !info.offline && !info.smart && <p className="text-sm text-amber-700">Basic mode: smart AI is off, so please write short and clear</p>}
         </div>
+        <div className="flex items-center gap-2">
+        {info?.newNotes > 0 && (
+          <button type="button" onClick={() => setWordsOpen(true)} className="shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 text-sm font-semibold text-amber-900 hover:bg-amber-100">New words ({info.newNotes})</button>
+        )}
         {messages.length > 0 && (
           <button type="button" onClick={newChat} disabled={busy} className="shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-gv-border bg-white text-sm font-semibold text-gv-text hover:bg-gv-bg disabled:opacity-60">
             <HiOutlineRefresh className="w-4 h-4" /> New chat
           </button>
         )}
+        </div>
       </div>
+
+      {info?.offline && <p className="pb-2 text-sm font-semibold text-red-600">AI service is not running</p>}
+      {info && !info.offline && !info.smart && <p className="pb-2 text-sm text-amber-700">Basic mode: smart AI is off, please write short and clear</p>}
 
       <div className="flex-1 min-h-0 flex flex-col bg-white rounded-xl border border-gv-border shadow-sm overflow-hidden">
         <div ref={listRef} role="log" aria-live="polite" className="relative flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gv-bg/40">
@@ -188,7 +206,7 @@ export default function AIPrediction() {
                     <button type="button" onClick={() => { setMessages((prev) => prev.slice(0, -2)); ask(m.retry) }} className="mt-2 font-bold underline underline-offset-4">Dobara koshish karein</button>
                   )}
                 </div>
-                {m.cards?.map((card, i) => <AnswerCard key={i} card={card} onBill={makeBill} busy={busy} />)}
+                {m.cards?.map((card, i) => <AnswerCard key={i} card={card} onBill={makeBill} onWrong={last ? () => markWrong(m.id, card) : null} busy={busy} />)}
                 {m.actions?.map((a) => <ConfirmCard key={a.id} action={a} onConfirm={() => confirm(a)} onCancel={() => setAction(a.id, { status: 'cancelled' })} />)}
                 {last && !busy && m.chips?.length > 0 && (
                   <div dir={dir.dir} className={`flex flex-wrap gap-2 ${dir.className}`}>
@@ -233,6 +251,7 @@ export default function AIPrediction() {
         </div>
       </div>
 
+      <WordsModal open={wordsOpen} onClose={closeWords} />
       <CameraModal open={cameraOpen} onPhoto={takePhoto} onClose={closeCamera} onGallery={openGallery} />
     </div>
   )
