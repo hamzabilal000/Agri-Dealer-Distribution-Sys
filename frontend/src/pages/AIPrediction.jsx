@@ -102,11 +102,15 @@ export default function AIPrediction() {
 
   const setAction = (id, change) => setMessages((prev) => prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.id === id ? { ...a, ...change } : a)) } : m)))
 
+  // A saved or cancelled bill is closed, so a later price is not about that bill
+  const closeBill = (action) => { if (action.type === 'sale') chatState.current = { ...chatState.current, last_bill: null } }
+
   const confirm = async (action) => {
     setAction(action.id, { status: 'saving', error: '' })
     try {
       const { data } = await api({ method: action.method, url: action.endpoint, data: action.payload })
       setAction(action.id, { status: 'saved', result: data.sale?.invoiceNumber || data.message })
+      closeBill(action)
     } catch (err) {
       setAction(action.id, { status: undefined, error: err.response?.data?.message || 'Save nahi hua. Dobara koshish karein.' })
     }
@@ -193,7 +197,7 @@ export default function AIPrediction() {
                   )}
                 </div>
                 {m.cards?.map((card, i) => <AnswerCard key={i} card={card} onBill={makeBill} onWrong={last ? () => markWrong(m.id, card) : null} busy={busy} />)}
-                {m.actions?.map((a) => <ConfirmCard key={a.id} action={a} onConfirm={() => confirm(a)} onCancel={() => setAction(a.id, { status: 'cancelled' })} />)}
+                {m.actions?.map((a) => <ConfirmCard key={a.id} action={a} onConfirm={() => confirm(a)} onCancel={() => { setAction(a.id, { status: 'cancelled' }); closeBill(a) }} />)}
                 {last && !busy && m.chips?.length > 0 && (
                   <div dir={dir.dir} className={`flex flex-wrap gap-2 ${dir.className}`}>
                     {m.chips.map((c) => (

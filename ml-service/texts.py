@@ -154,6 +154,18 @@ T: dict[str, dict[str, str]] = {
     "bad_value": {"en": "Please write a correct number.", "roman": "Sahi number likhein.", "ur": "صحیح نمبر لکھیں۔"},
     "ask_price": {
         "en": "What is the new price of {name}?", "roman": "{name} ki nayi qeemat kya hai?", "ur": "{name} کی نئی قیمت کیا ہے؟"},
+    "ask_bill_price": {
+        "en": "What price for one {name} in this bill? Write only the number.",
+        "roman": "Is bill mein aik {name} kitne ka lagana hai? Sirf number likhein.",
+        "ur": "اس بل میں ایک {name} کتنے کا لگانا ہے؟ صرف نمبر لکھیں۔"},
+    "bill_price_only": {
+        "en": "I changed the price only in this bill. The price in your shop is the same as before. Check it and press Confirm.",
+        "roman": "Qeemat sirf is bill mein badli hai. Dukan ki qeemat wohi hai. Check kar ke Confirm dabayein.",
+        "ur": "قیمت صرف اس بل میں بدلی ہے۔ دکان کی قیمت وہی ہے۔ چیک کر کے تصدیق دبائیں۔"},
+    "price_for_which_bill": {
+        "en": "I did not change the shop price, because this is for one customer. How many {name} should I put in the bill?",
+        "roman": "Dukan ki qeemat nahi badli, kyun ke yeh aik customer ke liye hai. Bill mein {name} kitni likhun?",
+        "ur": "دکان کی قیمت نہیں بدلی، کیونکہ یہ ایک گاہک کے لیے ہے۔ بل میں {name} کتنی لکھوں؟"},
     "confirm": {
         "en": "Please check and press Confirm. Nothing is saved before that.",
         "roman": "Check kar ke Confirm dabayein. Us se pehle kuch save nahi hoga.",
@@ -199,7 +211,7 @@ LABELS: dict[str, dict[str, str]] = {
     "address": {"en": "Address", "roman": "Pata", "ur": "پتہ"},
     "title_sale": {"en": "New bill", "roman": "Naya bill", "ur": "نیا بل"},
     "title_payment": {"en": "Udhaar received", "roman": "Udhaar wasooli", "ur": "ادھار وصولی"},
-    "title_price": {"en": "Change price", "roman": "Qeemat badlein", "ur": "قیمت بدلیں"},
+    "title_price": {"en": "Change shop price, for all customers", "roman": "Dukan ki qeemat badlein, sab ke liye", "ur": "دکان کی قیمت بدلیں، سب کے لیے"},
     "title_stock": {"en": "Change stock", "roman": "Stock badlein", "ur": "سٹاک بدلیں"},
     "title_customer": {"en": "New customer", "roman": "Naya customer", "ur": "نیا گاہک"},
     "sales": {"en": "Today's sale", "roman": "Aaj ki sale", "ur": "آج کی سیل"},

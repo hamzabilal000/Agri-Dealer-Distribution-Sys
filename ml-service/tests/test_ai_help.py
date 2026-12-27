@@ -515,3 +515,71 @@ def test_the_word_bill_is_not_the_customer_bilal():
         assert not agent.customers_in(text, shop), text
     for text in ("Bilal ka bill banao", "bilaal ko 2 polo udhaar do", "بلال کا بل بناؤ"):
         assert [c["_id"] for c in agent.customers_in(text, shop)] == ["b"], text
+
+
+# ── A price for one customer never changes the shop price ──
+RICE_SEED = [item("Chawal beej 20kg", "Rice seed", _id="rice", packagingSize="25 kg", unit="kg", quantity=100, salePricePerUnit=4000), *CATALOG]
+FIRST = "Bhai ek customer Aaya Hai Abdul Rahman ke naam se to Uske Naam per Ek Bil bnao chawal ke Bij ka Panch pack aur Bil isko 3500 ki dawai Lagana per peace"
+SECOND = "Bhai isko 4000 per bag ni balke 3500 ka aik bag lgana hai"
+
+
+def check_special(answer, quantity=5, price=3500):
+    assert [a["type"] for a in answer["actions"]] == ["sale"], answer["reply"]
+    line, sent = answer["actions"][0]["lines"][0], answer["actions"][0]["payload"]
+    assert (line["price"], line["regular"], line["total"]) == (price, 4000, quantity * price)
+    assert sent["items"][0] == {"inventory": "rice", "quantity": quantity, "salePricePerUnit": 4000, "discountPerUnit": 4000 - price}
+
+
+def rice_bill(gemini, **item_values):
+    gemini(tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 5, **item_values}], customer="Abdul Rahman"), AIMessage("Bill ready hai."))
+    return ask(FIRST, inventory=RICE_SEED)
+
+
+def test_special_price_is_put_in_the_first_bill(gemini):
+    check_special(rice_bill(gemini, price=3500))
+    check_special(rice_bill(gemini, less_per_unit=500, price=3500))
+
+
+def test_wrong_tool_from_gemini_changes_only_the_open_bill(gemini):
+    first = rice_bill(gemini)
+    for script in ([tool("prepare_product_change", product="Chawal beej", change="price", value=3500)],
+                   [tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 5}], customer="Abdul Rahman"),
+                    tool("prepare_product_change", product="Chawal beej", change="price", value=3500)]):
+        gemini(*script, AIMessage("Qeemat badal di hai."))
+        answer = ask(SECOND, first["state"], inventory=RICE_SEED)
+        check_special(answer)
+        assert answer["reply"] == T["bill_price_only"]["roman"] and answer["actions"][0]["payload"]["customerName"] == "Abdul Rahman"
+
+
+def test_wrong_tool_without_a_bill_changes_nothing(gemini):
+    gemini(tool("prepare_product_change", product="Chawal beej", change="price", value=3500), AIMessage("Qeemat badal di hai."))
+    answer = ask(FIRST, inventory=RICE_SEED)
+    assert answer["actions"] == [] and "nahi badli" in answer["reply"]
+
+
+def test_basic_mode_keeps_the_shop_price_too():
+    first = ask("5 Chawal beej 20kg ka bill banao", inventory=RICE_SEED)
+    check_special(ask(SECOND, first["state"], inventory=RICE_SEED))
+    assert ask("Haji Bashir ke liye Chawal beej 20kg ki price 3500 lagao", inventory=RICE_SEED)["actions"] == []
+
+
+def test_shop_price_still_changes_for_everybody(gemini):
+    first = rice_bill(gemini)
+    gemini(tool("prepare_product_change", product="Chawal beej", change="price", value=3800), AIMessage("Check kar ke Confirm dabayein."))
+    answer = ask("dukan mein chawal beej ki qeemat sab ke liye 3800 kar do", first["state"], inventory=RICE_SEED)
+    assert answer["actions"][0]["payload"] == {"salePricePerUnit": 3800} and "sab ke liye" in answer["actions"][0]["title"]
+
+
+def test_special_price_stays_when_the_quantity_changes(gemini):
+    first = rice_bill(gemini, price=3500)
+    gemini(tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 6}], customer="Abdul Rahman"), AIMessage("Bill ready hai."))
+    check_special(ask("6 pack kar do", first["state"], inventory=RICE_SEED), 6)
+    gemini(tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 2}], customer="Haji Bashir"), AIMessage("Bill ready hai."))
+    other = ask("Haji Bashir ke 2 pack ka bill", first["state"], inventory=RICE_SEED)
+    assert other["actions"][0]["lines"][0]["price"] == 4000 and other["actions"][0]["lines"][0]["regular"] is None
+
+
+def test_invented_price_is_asked_again(gemini):
+    gemini(tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 5, "price": 1200}], customer="Abdul Rahman"), AIMessage("Bill ready hai."))
+    answer = ask("Abdul Rahman ka 5 chawal beej ka bill, thori riayat karo", inventory=RICE_SEED)
+    assert answer["actions"] == [] and answer["state"]["waiting"] == "bill_price"

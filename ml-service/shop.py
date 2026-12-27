@@ -62,7 +62,9 @@ class Shop:
     state: dict[str, Any] = field(default_factory=dict)
     words: list[dict[str, str]] = field(default_factory=list)  # local words the owner approved
     heard: Heard = field(default_factory=Heard)
+    said: list[float] = field(default_factory=list)            # every number the user wrote, so a special price is never invented
     asked: str = ""                                            # the question we need answered before going on
+    not_changed: str = ""                                      # said when a price for one customer did not become a shop price
     treated: str = ""                                          # our own sentence for the medicine card
     learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
@@ -350,11 +352,17 @@ class Shop:
             wanted[str(product["_id"])] = wanted.get(str(product["_id"]), 0) + float(qty)
             if wanted[str(product["_id"])] > float(product.get("quantity") or 0):
                 return self.say("stock_less", name=name, have=f"{float(product.get('quantity') or 0):g}")
-            price = float(product.get("salePricePerUnit") or 0)
+            regular = float(product.get("salePricePerUnit") or 0)
+            price = float(it.get("price") or 0) or regular - float(it.get("less_per_unit") or 0)
+            if price != regular and not self._was_said(price, regular, float(qty)):
+                self.state.update(waiting="bill_price", draft_line=n)
+                it.update(price=0, less_per_unit=0)
+                return self.say("ask_bill_price", name=name)
             if price <= 0:
-                return self.say("no_price", name=name)
+                return self.say("bad_value" if regular > 0 else "no_price", name=name)
+            # `regular` is sent only when this bill has its own price. The price in the shop stays as it is.
             lines.append({"inventory": str(product["_id"]), "name": name, "pack": product.get("packagingSize") or "", "quantity": float(qty),
-                          "unit": product.get("unit") or "pcs", "price": price, "total": round(float(qty) * price, 2)})
+                          "unit": product.get("unit") or "pcs", "price": price, "regular": regular if price != regular else None, "total": round(float(qty) * price, 2)})
         if not lines:
             return self.say("unclear")
 
@@ -393,10 +401,34 @@ class Shop:
             rows.append(("udhaar", money(total - paid_now)))
         payload = {
             "customer": str(buyer["_id"]) if buyer else None, "customerName": buyer_name or "Walk-in Customer", "customerPhone": (buyer or {}).get("phone") or "",
-            "items": [{"inventory": line["inventory"], "quantity": line["quantity"], "salePricePerUnit": line["price"], "discountPerUnit": 0} for line in lines],
+            "items": [{"inventory": line["inventory"], "quantity": line["quantity"], "salePricePerUnit": max(line["price"], line["regular"] or 0),
+                       "discountPerUnit": round(max((line["regular"] or 0) - line["price"], 0), 2)} for line in lines],
             "discountAmount": float(discount or 0), "paymentMode": mode, "paidAmount": paid_now, "notes": "Made with AI Help",
         }
+        # The same bill made again in one turn, with another price, replaces the first one
+        products = {line["inventory"] for line in lines}
+        self.actions = [a for a in self.actions if not (a["type"] == "sale" and a["payload"]["customerName"] == payload["customerName"]
+                                                        and {line["inventory"] for line in a["lines"]} == products)]
+        self.state["last_bill"] = {"items": [{"product": line["inventory"], "quantity": line["quantity"], "price": line["price"] if line["regular"] is not None else 0} for line in lines],
+                                   "customer": str(buyer["_id"]) if buyer else buyer_name, "mode": mode, "paid": paid, "discount": discount}
         return self._action("sale", "POST", "/sales", payload, rows, lines)
+
+    def _was_said(self, price: float, regular: float, quantity: float) -> bool:
+        """A special price must come from the user's own numbers: the price, rupees or percent off, or a price for all pieces."""
+        return any(abs(price - x) < 0.01 for n in self.said for x in (n, regular - n, regular + n, regular * (1 - n / 100), n / quantity))
+
+    def open_bill(self, product_id: str = "") -> dict[str, Any] | None:
+        """The bill on the screen that is not confirmed yet, if it has this product."""
+        bill = self.state.get("last_bill")
+        if not isinstance(bill, dict) or not bill.get("items"):
+            return None
+        return bill if not product_id or any(i["product"] == product_id for i in bill["items"]) else None
+
+    def price_in_bill(self, product_id: str, price: float) -> str:
+        """Another price in the open bill only."""
+        bill = self.open_bill(product_id) or {}
+        items = [{**i, "price": price} if i["product"] == product_id else dict(i) for i in bill["items"]]
+        return self.bill(items, bill.get("customer") or "", bill.get("mode") or "cash", bill.get("paid") or 0, bill.get("discount") or 0)
 
     def payment(self, customer: str, amount: float = 0, mode: str = "cash") -> str:
         found = self.find_customers(customer)

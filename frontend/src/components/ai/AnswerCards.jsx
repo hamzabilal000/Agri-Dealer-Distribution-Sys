@@ -215,8 +215,10 @@ export function ConfirmCard({ action, onConfirm, onCancel }) {
         <ul className="divide-y divide-gv-border border-b border-gv-border">
           {action.lines.map((l) => (
             <li key={l.inventory} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-              <span><bdi className="font-bold text-gv-text">{l.name}</bdi><span className="block text-xs text-gv-muted">{l.quantity} {unitName(l.unit, action.lang, l.quantity)} × {money(l.price)}</span></span>
-              <span className="font-bold text-gv-text">{money(l.total)}</span>
+              <span><bdi className="font-bold text-gv-text">{l.name}</bdi><span className="block text-xs text-gv-muted">{l.quantity} {unitName(l.unit, action.lang, l.quantity)} × {money(l.price)}</span>
+                {l.regular != null && <span className="block text-xs font-semibold text-amber-700">{t.onlyHere}{l.regular > 0 && <> ({t.normalPrice} <bdi>{money(l.regular)}</bdi>)</>}</span>}
+              </span>
+              <span className="shrink-0 whitespace-nowrap font-bold text-gv-text">{money(l.total)}</span>
             </li>
           ))}
         </ul>
