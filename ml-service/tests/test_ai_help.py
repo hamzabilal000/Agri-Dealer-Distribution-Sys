@@ -583,3 +583,28 @@ def test_invented_price_is_asked_again(gemini):
     gemini(tool("prepare_bill", items=[{"product": "Chawal beej", "quantity": 5, "price": 1200}], customer="Abdul Rahman"), AIMessage("Bill ready hai."))
     answer = ask("Abdul Rahman ka 5 chawal beej ka bill, thori riayat karo", inventory=RICE_SEED)
     assert answer["actions"] == [] and answer["state"]["waiting"] == "bill_price"
+
+
+# ── "tela" is two insects ──
+def test_plain_tela_on_cotton_is_asked_first(gemini):
+    question = "Kapas mein tela hai?? Ye kya hai or iska ilaj"
+    for smart in (False, True):
+        if smart:
+            gemini(tool("recommend_treatment", crop="cotton", problem="aphid"), AIMessage("Sust tela hai."))
+        for text in (question, "کپاس میں تیلا ہے"):
+            if smart and text != question:
+                continue
+            answer = ask(text)
+            assert answer["cards"] == [] and len(answer["chips"]) == 2, text
+    assert "tirchha" in answer["reply"]
+    for chip, name in (("Chust tela", "Chust tela"), ("Sust tela", "Sust tela")):
+        assert ask(chip, answer["state"], quick=True)["cards"][0]["problem"] == name
+
+
+def test_tela_with_a_name_or_on_wheat_needs_no_question():
+    assert ask("kapas mein chust tela hai")["cards"][0]["problem"] == "Chust tela"
+    assert ask("kapas par sust tela")["cards"][0]["problem"] == "Sust tela"
+    assert ask("gandum mein tela lag gaya hai")["cards"][0]["problem"] == "Sust tela"
+    first = ask("tela lag gaya hai")
+    assert first["cards"] == [] and "Kapas" in [c["label"] for c in first["chips"]]
+    assert len(ask("Kapas", first["state"])["chips"]) == 2

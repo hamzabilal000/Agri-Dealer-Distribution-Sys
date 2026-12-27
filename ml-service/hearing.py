@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from agronomy_kb import problem_group
+from briefs import TWO_TELA
 from language import CROPS, KINDS, PROBLEMS, clean, find_all, find_kind, is_common_word, similar
 
 SURE = 90  # exact, or the same sound (sfed mkhi / safed makhi). Below this we ask.
@@ -79,6 +80,8 @@ def hear(message: str, learned: list[dict[str, str]] | None = None) -> Heard:
     elif said:
         out.problem, out.problem_sure = said[0]
         out.kind = None
+    elif out.kind == "tela" and out.crop and out.crop not in TWO_TELA:
+        out.problem, out.problem_sure, out.kind = "Aphid", True, None
 
     unknown = [i for i, w in enumerate(words) if i not in used and w not in kind_words and not is_common_word(w)]
     if unknown:

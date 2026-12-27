@@ -53,7 +53,7 @@ CROPS: dict[str, dict[str, object]] = {
 
 PROBLEMS: dict[str, dict[str, object]] = {
     "Whitefly": {"roman": "safed makhi", "ur": "سفید مکھی", "alias": ["whitefly", "white fly", "safed makhi", "sufaid makhi", "chitti makhi", "سفید مکھی"]},
-    "Aphid": {"roman": "sust tela", "ur": "سست تیلا", "alias": ["aphid", "aphids", "sust tela", "tela", "سست تیلا", "تیلا"]},
+    "Aphid": {"roman": "sust tela", "ur": "سست تیلا", "alias": ["aphid", "aphids", "sust tela", "kala tela", "سست تیلا", "کالا تیلا"]},
     "Jassid": {"roman": "chust tela", "ur": "چست تیلا", "alias": ["jassid", "hara tela", "chust tela", "سبز تیلا", "ہرا تیلا", "چست تیلا"]},
     "Thrips": {"roman": "thrips", "ur": "تھرپس", "alias": ["thrips", "thrip", "تھرپس"]},
     "Mealybug": {"roman": "mealybug", "ur": "ملی بگ", "alias": ["mealybug", "mealy bug", "gadheri", "گدھیڑی", "ملی بگ"]},
@@ -98,6 +98,8 @@ for _table in (CROPS, PROBLEMS):
 
 # Words that say only "a fungus" or "an insect". Which one it is decides the medicine, so we ask.
 KINDS: dict[str, list[str]] = {
+    # "tela" is two insects: sust tela (aphid) and chust tela (jassid)
+    "tela": ["tela", "taila", "telay", "تیلا", "تیلے"],
     "fungus": ["ulli", "uli", "ully", "phaphoondi", "phaphundi", "phaphoond", "phapoondi", "fungus", "fungal", "fangas", "fangus", "mold", "mould",
                "اُلی", "الی", "اولی", "پھپھوندی", "پھپھوند", "پھپھوندی", "فنگس"],
     "insect": ["keera", "keeray", "keere", "keray", "kera", "kira", "kiray", "keeron", "makora", "makoray", "insect", "insects", "pest", "کیڑا", "کیڑے", "کیڑوں", "مکوڑا"],

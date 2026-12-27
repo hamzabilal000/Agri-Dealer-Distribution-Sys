@@ -51,6 +51,10 @@ T: dict[str, dict[str, str]] = {
         "en": "There are different worms, and each needs its own medicine. Which one is on the {crop}?",
         "roman": "Sundi kai qisam ki hoti hai aur har aik ka ilaj alag hai. {crop} par kaun si hai?",
         "ur": "سنڈی کئی قسم کی ہوتی ہے اور ہر ایک کا علاج الگ ہے۔ {crop} پر کون سی ہے؟"},
+    "ask_tela": {
+        "en": "Tela is two different insects. Look under a leaf of the {crop} and touch it.\nJassid: green, runs sideways when touched. Leaf edges turn yellow, then red.\nAphid: sits in groups and hardly moves. Leaves are sticky.\nWhich one is it?",
+        "roman": "Tela do tarah ka hota hai. {crop} ka patta ulta kar ke keeray ko chhoo kar dekhein.\nChust tela: hara rang, chhoone par tirchha bhagta hai. Pattay ke kinare peelay, phir laal.\nSust tela: jhund mein baitha rehta hai, kam hilta hai. Pattay chipchipay.\nAap ke khet mein kaun sa hai?",
+        "ur": "تیلا دو طرح کا ہوتا ہے۔ {crop} کا پتا الٹا کر کے کیڑے کو چھو کر دیکھیں۔\nچست تیلا: ہرا رنگ، چھونے پر ترچھا بھاگتا ہے۔ پتے کے کنارے پیلے، پھر لال۔\nسست تیلا: جھنڈ میں بیٹھا رہتا ہے، کم ہلتا ہے۔ پتے چپچپے۔\nآپ کے کھیت میں کون سا ہے؟"},
     "ask_drying": {
         "en": "The {crop} can dry up for different reasons. Pull out one plant and look at the root. What do you see? If the soil is only dry, give water first.",
         "roman": "{crop} sookhne ki wajah alag alag ho sakti hai. Aik pauda ukhaar kar jar dekhein. Kya nazar aa raha hai? Agar zameen sirf khushk hai to pehle pani dein.",

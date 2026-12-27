@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agronomy_kb import GROUPS, find_medicines, market_options, problem_group, stock_flags
-from briefs import brief, lives_on, on_this_crop
+from briefs import TWO_TELA, brief, lives_on, on_this_crop
 from dosage import ACRES_PER_UNIT
 from hearing import Heard
 from language import CROPS, PROBLEMS, clean, local_name, same_name
@@ -30,6 +30,7 @@ COMMON_PROBLEMS = {
 }
 # When the user said only "fungus" (ulli), "insect" (keera), "worm" (sundi) or "drying" (sookh rahi hai)
 BY_KIND = {
+    "tela": {"": ["Jassid", "Aphid"]},
     "fungus": {
         "Rice": ["Leaf Blast", "Brown Spot", "Sheath Blight", "False Smut"], "Wheat": ["Yellow Rust", "Brown Rust", "Smut", "Powdery Mildew"],
         "Cotton": ["Leaf Spot", "Root Rot"], "Maize": ["Leaf Spot", "Rust", "Root Rot"], "Sugarcane": ["Red Rot", "Rust", "Smut"],
@@ -149,6 +150,8 @@ class Shop:
 
     def ask_problem(self, crop: str, photo: bool = False, kind: str | None = None, word: str = "", options: list[str] | None = None) -> str:
         """Buttons describe what can be SEEN on the plant, so the user does not need to know a disease name."""
+        if kind == "tela" and crop not in TWO_TELA and not options:
+            return self.check(crop, "Aphid")
         self.state.update(crop=crop, waiting="problem", problem=None, kind=None, pending=None)
         if word:
             self.state["word"] = word

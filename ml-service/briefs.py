@@ -165,6 +165,10 @@ HOSTS: dict[str, set[str]] = {
 }
 
 
+# On these crops "tela" can be aphid or jassid, so we ask. On wheat, mustard and the others it is the aphid.
+TWO_TELA = {"Cotton", "Okra", "Eggplant", "Potato", "Rice"}
+
+
 def on_this_crop(crop: str, problem: str) -> str:
     """'Pink worm' is the bollworm on cotton, but the pink stem borer on rice, wheat, maize and sugarcane."""
     return "Pink Stem Borer" if problem == "Pink Bollworm" and crop in HOSTS["Pink Stem Borer"] else problem
