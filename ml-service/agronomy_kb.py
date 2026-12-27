@@ -10,7 +10,7 @@ from typing import Any
 
 from dosage import calculate
 
-# Sample products for a new shop. Their label doses are also used when a shop item with exactly the
+# Known brands with their label doses. They are not shop stock. A dose is used when a shop item with exactly the
 # same active ingredient and strength has no dose saved.
 DEFAULT_AGRONOMY_CATALOG: list[dict[str, Any]] = [
     {
@@ -525,7 +525,8 @@ def stock_flags(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "expired": expired,
         "expiring": bool(expiry and not expired and expiry < now + timedelta(days=30)),
-        "low": float(item.get("quantity") or 0) <= float(item.get("lowStockThreshold") or 0),
+        # No stock and no price: only written down from the register, never stocked
+        "low": float(item.get("quantity") or 0) <= float(item.get("lowStockThreshold") or 0) and bool(item.get("quantity") or item.get("salePricePerUnit")),
         "expiry": expiry.date().isoformat() if expiry else None,
     }
 

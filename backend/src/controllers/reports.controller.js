@@ -61,7 +61,7 @@ exports.getInventoryReport = async (req, res) => {
     if (req.branchId) invQ.branchId = req.branchId;
     const items = (await Inventory.find(invQ).lean()).map(withStockFlags);
     const now = new Date();
-    const lowStock = items.filter(i => i.quantity <= i.lowStockThreshold);
+    const lowStock = items.filter(i => i.isLowStock);
     const expired = items.filter(i => i.expiryDate && new Date(i.expiryDate) < now);
     const expiringSoon = items.filter(i => { if (!i.expiryDate) return false; const d = new Date(i.expiryDate); return d > now && d - now < 30*24*60*60*1000; });
 

@@ -42,6 +42,7 @@ async function buildItems(req, items, held = new Map()) {
     }
     const price = it.salePricePerUnit === undefined || it.salePricePerUnit === '' ? inv.salePricePerUnit : Number(it.salePricePerUnit);
     const disc = Number(it.discountPerUnit) || 0;
+    if (price === 0 && !inv.salePricePerUnit) throw httpError(400, `Set the sale price of ${inv.productName} first.`);
     if (!(price >= 0)) throw httpError(400, `Enter a valid price for ${inv.productName}.`);
     if (disc < 0 || disc > price) throw httpError(400, `Discount is more than the price of ${inv.productName}.`);
 

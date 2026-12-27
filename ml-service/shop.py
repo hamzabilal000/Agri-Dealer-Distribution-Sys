@@ -337,6 +337,8 @@ class Shop:
             if wanted[str(product["_id"])] > float(product.get("quantity") or 0):
                 return self.say("stock_less", name=name, have=f"{float(product.get('quantity') or 0):g}")
             price = float(product.get("salePricePerUnit") or 0)
+            if price <= 0:
+                return self.say("no_price", name=name)
             lines.append({"inventory": str(product["_id"]), "name": name, "pack": product.get("packagingSize") or "", "quantity": float(qty),
                           "unit": product.get("unit") or "pcs", "price": price, "total": round(float(qty) * price, 2)})
         if not lines:

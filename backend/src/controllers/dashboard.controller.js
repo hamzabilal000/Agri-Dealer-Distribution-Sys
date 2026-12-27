@@ -26,7 +26,7 @@ exports.getDashboardStats = async (req, res) => {
     const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
 
     const allItems = await Inventory.find({ isActive: true, ...bf }).lean();
-    const lowStockCount = allItems.filter((i) => i.quantity <= i.lowStockThreshold).length;
+    const lowStockCount = allItems.filter((i) => Inventory.isLowStock(i)).length;
     const expiredCount = allItems.filter((i) => i.expiryDate && new Date(i.expiryDate) < now).length;
     const expiringSoonCount = allItems.filter((i) => {
       if (!i.expiryDate) return false;

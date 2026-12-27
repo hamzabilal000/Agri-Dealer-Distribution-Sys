@@ -11,7 +11,7 @@ function withStockFlags(item) {
   const expired = isExpired(item);
   return {
     ...item,
-    isLowStock: item.quantity <= item.lowStockThreshold,
+    isLowStock: Inventory.isLowStock(item),
     isExpired: expired,
     isExpiringSoon: Boolean(item.expiryDate) && !expired && new Date(item.expiryDate) - new Date() < thirtyDays,
   };
@@ -40,7 +40,7 @@ async function moveStock({ inventoryId, change, reason, branchId, type, user, al
     performedBy: user || 'admin', branchId: branchId || item.branchId || null,
   });
 
-  if (alert && item.quantity <= item.lowStockThreshold) {
+  if (alert && Inventory.isLowStock(item)) {
     const open = await Notification.exists({ type: 'low_stock', reference: item._id, isRead: false, isDismissed: false });
     if (!open) {
       await Notification.create({

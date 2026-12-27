@@ -185,3 +185,45 @@ test('the default login does not come back after the username is changed', async
   assert.equal((await login('admin', 'first-pass')).status, 401);
   assert.equal((await login('haider', 'second-pass')).status, 200);
 });
+
+test('register products replace the sample ones, and undo brings them back', async () => {
+  const sample = await addItem('Sample medicine', 5);
+  const { sale } = await sell([{ inventory: sample, quantity: 1 }]);
+  await mongoose.connect(DB);
+  const { load, undo, plan } = require('../src/scripts/load-register');
+  const list = require('../src/data/register-products.json');
+  const names = async (q = '') => (await call('GET', `/inventory?${q}`)).inventory;
+
+  assert.ok((await plan()).old.some((o) => o.productName === 'Sample medicine'));
+  await load();
+  let items = await names();
+  assert.equal(items.length, list.length);
+  assert.ok(items.every((i) => i.quantity === 0 && !i.isLowStock), 'no low stock alarm for products that were never stocked');
+  assert.equal((await names('search=ایبامیکٹن')).length, 1);
+  assert.equal((await names('search=abamectin')).length, 1);
+  assert.equal((await names('unfinished=true')).length, list.length);
+  assert.equal((await call('GET', '/companies')).companies.some((c) => c.name === 'Syngenta'), true);
+  assert.equal((await call('GET', `/sales/${sale._id}`)).sale.items[0].productName, 'Sample medicine');
+
+  // Name checked, price set, stock added: a normal product. A price of 0 is never billed.
+  const ardent = items.find((i) => i.productName.startsWith('Agile Super'));
+  await call('POST', `/inventory/${ardent._id}/stock-in`, { quantity: 20 });
+  assert.equal((await sell([{ inventory: ardent._id, quantity: 1 }])).status, 400);
+  const saved = await call('PUT', `/inventory/${ardent._id}`, { productName: 'Agile (ایجائل)', purchasePricePerUnit: 400, salePricePerUnit: 500 });
+  assert.equal(saved.item.checkName, false);
+  assert.equal((await sell([{ inventory: ardent._id, quantity: 1 }])).sale.totalAmount, 500);
+
+  // Running it again must not double anything, undo a corrected name, or hide what was added later
+  const later = await addItem('Added later');
+  assert.deepEqual(await load(), { added: 0, hidden: 0 });
+  items = await names();
+  assert.equal(items.length, list.length + 1);
+  assert.ok(items.some((i) => i.productName === 'Agile (ایجائل)') && items.some((i) => i._id === later));
+
+  await undo();
+  items = await names();
+  assert.ok(items.some((i) => i.productName === 'Sample medicine'));
+  assert.ok(!items.some((i) => i.productName.startsWith('Ardent')));
+  await load();
+  assert.ok((await names()).some((i) => i.productName.startsWith('Ardent')));
+});

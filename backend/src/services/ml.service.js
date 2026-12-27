@@ -21,7 +21,6 @@ async function call(method, path, { data, timeout }) {
 }
 
 const requestInfo = () => call('get', '/info', { timeout: 15000 });
-const requestCatalogSeedTemplate = () => call('get', '/catalog-seed-template', { timeout: 15000 });
 const requestAgentChat = (data) => call('post', '/agent/chat', { data, timeout: 60000 });
 
-module.exports = { requestInfo, requestCatalogSeedTemplate, requestAgentChat };
+module.exports = { requestInfo, requestAgentChat };

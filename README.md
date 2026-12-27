@@ -48,3 +48,13 @@ cd ml-service && python check_photos.py my_photos          # accuracy on your ow
 ```
 
 To retrain the photo model, see `ml-service/training/README.md`.
+
+## Products from the shop's register
+
+`backend/src/data/register-products.json` holds the 316 product names from the handwritten register.
+
+- `load-register-products.bat` hides the sample products and shows these instead. It lists every change and asks first.
+- `undo-register-products.bat` brings the old products back.
+
+The register has no price, stock, company or strength, so these start at 0. In Inventory, tick **Price or name missing**
+to see what is left. "Check name" means the handwriting was hard to read; it goes away when the product is saved.

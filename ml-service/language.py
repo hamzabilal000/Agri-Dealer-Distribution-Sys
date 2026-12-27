@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from functools import lru_cache
 from typing import NamedTuple
 
 from rapidfuzz import fuzz
@@ -152,6 +153,7 @@ def _name_sound(word: str) -> str:
     return re.sub(r"(.)\1+", r"\1", out)
 
 
+@lru_cache(maxsize=100_000)
 def same_name(a: str, b: str) -> float:
     """Like similar(), and also matches a product or person written in Urdu script."""
     score = similar(a, b)
@@ -288,7 +290,7 @@ def read_area(text: str) -> tuple[float, str] | None:
 
 # ── Reply language ──────────────────────────────────────────────────────────
 _ROMAN_HINTS = set("""hai hain ha he ho hy h ki ka ke k ko kya kia kiya kaise kese kitna kitni kitne kaun kon konsi konsa mein me main mai par pe per se say aur or
-batao btao bata bta karo kro kar kr karna krna do dena dedo dikhao dikha bech becho bana banao bnao nahi nai nhi mera meri mere aap ap hum yeh ye wo woh is us abhi
+mujhe mujhay mujhko humein hamein sale sales sell bill price rate qeemat payment report hisab summary batao btao bata bta karo kro kar kr karna krna do dena dedo dikhao dikha bech becho bana banao bnao nahi nai nhi mera meri mere aap ap hum yeh ye wo woh is us abhi
 aaj aj kal dawai dawa dwai spray khata udhar udhaar bacha bachi paisa paise rupay gaya gayi raha rahi rahe rha rhi rhe wala wali lag laga chahiye chaiye chahye
 ne diye diya jama wasool hazar cheezein kholo naam zameen khet fasal patta pattay patte keera keeray beemari bimari ilaj salam assalam shukriya theek thik zyada kam sab sary saray masla kharab""".split())
 _ENGLISH_HINTS = set("""the is are was what which how much many my your show tell give make create add sell sold today need for with and on of in to from please
@@ -336,9 +338,19 @@ problem issue disease pest attack attacked affected damaged damage found seen lo
 """.split()}
 
 
+@lru_cache(maxsize=20_000)
 def is_common_word(word: str) -> bool:
     if len(word) < 3 or not re.search(r"[^\W\d_]", word) or word in _LAND_WORDS or word in _PACK_WORDS or word in _NUMS or word in _MULTI:
         return True
     if word in _COMMON or word in _ROMAN_HINTS or word in _ENGLISH_HINTS:
         return True
     return len(word) >= 4 and any(similar(word, c) >= 88 for c in _COMMON)
+
+
+# Product names that are also everyday words. A reply that says "root" is not talking about the product Root.
+EVERYDAY_NAMES = set("""approach april battery beetle best bloom bundle cereals circle circuit click concept confirm consult contractor corner correlate cosmic
+cure delta detox dominate evergreen every extra farm farmer field fighter fix focal foundation governor harvester high hunger hunter 
+inspire junction latitude legend link margin melon military momentum new octopus power primer priority protector rabbit recall referee refine
+relay release render restorate retain rhythm robust root scarp secure seeker select shaper shine shortcut shutter sideline smart soil spiral stark
+super support task token top tension tri typical vertical vital wheat
+اپروچ بیسٹ روٹ کلک کیور کنفرم کام کامیاب مزید برق سپورٹ سورج لنگر دھوم دوستی باپ ٹاسک""".split())

@@ -1,13 +1,11 @@
-const { requestInfo, requestCatalogSeedTemplate, requestAgentChat } = require('../services/ml.service');
+const { requestInfo, requestAgentChat } = require('../services/ml.service');
 const { dayStart, dayEnd } = require('../utils/dates');
 const { httpError, sendError } = require('../utils/httpError');
 const Inventory = require('../models/Inventory');
 const Customer = require('../models/Customer');
-const Company = require('../models/Company');
 const Sale = require('../models/Sale');
 const Payable = require('../models/Payable');
 const Branch = require('../models/Branch');
-const StockLog = require('../models/StockLog');
 const AiNote = require('../models/AiNote');
 
 // Only what the assistant needs. Cost prices, CNIC numbers and addresses never leave the backend.
@@ -65,9 +63,8 @@ async function loadShop(req) {
 
 exports.getInfo = async (req, res) => {
   try {
-    const bf = req.branchId ? { branchId: req.branchId } : {};
-    const [info, stockCount, newNotes] = await Promise.all([requestInfo(), Inventory.countDocuments({ isActive: true, ...bf }), AiNote.countDocuments({ status: 'new' })]);
-    res.json({ success: true, smart: info.smart, stockCount, newNotes });
+    const [info, newNotes] = await Promise.all([requestInfo(), AiNote.countDocuments({ status: 'new' })]);
+    res.json({ success: true, smart: info.smart, newNotes });
   } catch (error) { sendError(res, error); }
 };
 
@@ -133,99 +130,4 @@ exports.updateNote = async (req, res) => {
     await note.save();
     res.json({ success: true, message: status === 'approved' ? 'Word approved.' : 'Removed.' });
   } catch (error) { sendError(res, error); }
-};
-
-exports.seedAgronomyStock = async (req, res) => {
-  try {
-    const { products = [] } = await requestCatalogSeedTemplate();
-    const bf = req.branchId ? { branchId: req.branchId } : {};
-
-    const existingItems = await Inventory.find({ isActive: true, ...bf }).select('productName').lean();
-    const existingNames = new Set(existingItems.map((i) => i.productName.trim().toLowerCase()));
-
-    const companyCache = new Map();
-    const existingCompanies = await Company.find({ isActive: true, ...bf }).lean();
-    for (const c of existingCompanies) {
-      companyCache.set(c.name.trim().toLowerCase(), c);
-    }
-
-    let createdCount = 0;
-    const createdProducts = [];
-
-    for (const prod of products) {
-      const pnameLower = prod.productName.trim().toLowerCase();
-      if (existingNames.has(pnameLower)) continue;
-
-      const cnameKey = prod.companyName.trim().toLowerCase();
-      let companyDoc = companyCache.get(cnameKey);
-      if (!companyDoc) {
-        companyDoc = await Company.create({
-          name: prod.companyName,
-          dealershipDetails: 'Authorized Agro-Chemical Supplier',
-          branchId: req.branchId || null,
-        });
-        companyCache.set(cnameKey, companyDoc);
-      }
-
-      const qty = Number(prod.quantity || 25);
-      const ppUnit = Number(prod.purchasePricePerUnit || 0);
-      const spUnit = Number(prod.salePricePerUnit || 0);
-
-      const inv = await Inventory.create({
-        branchId: req.branchId || null,
-        company: companyDoc._id,
-        companyName: companyDoc.name,
-        productName: prod.productName,
-        productType: prod.productType || '',
-        packagingSize: prod.packagingSize || '',
-        packagingForm: prod.packagingForm || 'liquid',
-        chemicalType: prod.chemicalType || prod.activeIngredient || '',
-        activeIngredient: prod.activeIngredient || prod.chemicalType || '',
-        targetCrops: prod.targetCrops || [],
-        targetIssues: prod.targetIssues || [],
-        dosePerAcreValue: Number(prod.dosePerAcreValue || 0),
-        dosePerAcreUnit: prod.dosePerAcreUnit || '',
-        applicationMethod: prod.applicationMethod || '',
-        safetyNotes: prod.safetyNotes || '',
-        purchasePricePerUnit: ppUnit,
-        salePricePerUnit: spUnit,
-        purchasePrice: ppUnit * qty,
-        salePrice: spUnit * qty,
-        quantity: qty,
-        unit: prod.unit || 'bottles',
-        lowStockThreshold: Number(prod.lowStockThreshold || 8),
-        purchaseMode: 'debit',
-        notes: 'Seeded Pakistani Agronomy Catalog',
-      });
-
-      await StockLog.create({
-        inventory: inv._id,
-        company: companyDoc._id,
-        productName: inv.productName,
-        companyName: companyDoc.name,
-        type: 'IN',
-        quantity: qty,
-        previousQuantity: 0,
-        newQuantity: qty,
-        reason: 'Agronomy catalog seed',
-        performedBy: req.user?.username || 'admin',
-        branchId: req.branchId || null,
-      });
-
-      createdCount += 1;
-      createdProducts.push(inv.productName);
-    }
-
-    res.status(201).json({
-      success: true,
-      createdCount,
-      createdProducts,
-      message:
-        createdCount > 0
-          ? `Added ${createdCount} Pakistani pesticide & micronutrient products to active branch stock.`
-          : 'All sample agronomy products are already present in this branch.',
-    });
-  } catch (error) {
-    sendError(res, error);
-  }
 };

@@ -18,6 +18,7 @@ exports.getInventory = async (req, res) => {
       lowStock,
       expired,
       expiringSoon,
+      unfinished,
       page = 1,
       limit = 2000,
       sortBy = 'createdAt',
@@ -39,6 +40,8 @@ exports.getInventory = async (req, res) => {
 
     if (company) query.company = company;
     if (chemicalType) query.chemicalType = { $regex: escapeRegex(chemicalType), $options: 'i' };
+
+    if (unfinished === 'true') query.$and = [{ $or: [{ checkName: true }, { salePricePerUnit: { $not: { $gt: 0 } } }] }];
 
     let items = await Inventory.find(query)
       .populate('company', 'name')
@@ -134,7 +137,7 @@ exports.addInventory = async (req, res) => {
     }
 
     // Check for low stock notification
-    if (item.quantity <= item.lowStockThreshold) {
+    if (Inventory.isLowStock(item)) {
       await Notification.create({
         type: 'low_stock',
         title: 'Low Stock Alert',
@@ -177,7 +180,8 @@ exports.updateInventory = async (req, res) => {
     const oldPrice = existing.purchasePricePerUnit || 0;
     const oldQty = existing.quantity;
 
-    const { branchId, isActive, _id, ...changes } = req.body; // these are never changed from the edit form
+    const { branchId, isActive, _id, registerKey, hiddenByRegister, hiddenByUndo, ...changes } = req.body; // these are never changed from the edit form
+    if (changes.productName) changes.checkName = false; // a person has looked at the name and saved it
     const item = await Inventory.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true });
 
     if (item.quantity !== oldQty) {
@@ -293,7 +297,7 @@ exports.getStockSummary = async (req, res) => {
     const totalItems = await Inventory.countDocuments(bFilter);
 
     const lowStockItems = await Inventory.find(bFilter).lean();
-    const lowStockCount = lowStockItems.filter((i) => i.quantity <= i.lowStockThreshold).length;
+    const lowStockCount = lowStockItems.filter((i) => Inventory.isLowStock(i)).length;
 
     const now = new Date();
     const thirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);

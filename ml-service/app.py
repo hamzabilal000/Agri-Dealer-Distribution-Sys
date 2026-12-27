@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 load_dotenv()
 
 from agent import api_key, model_names, run_turn  # noqa: E402  (needs the .env values)
-from agronomy_kb import DEFAULT_AGRONOMY_CATALOG  # noqa: E402
 from shop import Shop  # noqa: E402
 from vision import vision_classifier  # noqa: E402
 
@@ -63,11 +62,6 @@ def health() -> dict[str, Any]:
 @app.get("/info", dependencies=[Depends(only_backend)])
 def info() -> dict[str, Any]:
     return {"success": True, "smart": bool(api_key()), "model": model_names()[0] if api_key() else None, "crops": vision_classifier.crops()}
-
-
-@app.get("/catalog-seed-template", dependencies=[Depends(only_backend)])
-def catalog_seed_template() -> dict[str, Any]:
-    return {"success": True, "products": DEFAULT_AGRONOMY_CATALOG}
 
 
 @app.post("/agent/chat", dependencies=[Depends(only_backend)])

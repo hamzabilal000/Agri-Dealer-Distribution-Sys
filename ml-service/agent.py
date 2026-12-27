@@ -11,6 +11,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -18,7 +19,8 @@ from pydantic import BaseModel, Field
 import photo as photo_check
 from agronomy_kb import DEFAULT_AGRONOMY_CATALOG, chemicals
 from hearing import hear
-from language import CROPS, PROBLEMS, clean, detect_language, find_crop, find_problem, read_area, read_numbers, same_name, similar
+from language import (CROPS, EVERYDAY_NAMES, PROBLEMS, clean, detect_language, find_crop, find_problem, is_common_word, read_area, read_numbers, same_name,
+                      similar)
 from shop import Shop
 from texts import label
 
@@ -173,12 +175,17 @@ def last_card(shop: Shop) -> dict[str, str]:
 def names_other_medicine(answer: str, message: str, shop: Shop) -> bool:
     """True when the reply talks about a medicine or a dose that is not on the screen."""
     shown = clean(f"{message} {shop.cards} {shop.actions}")
-    products = [str(i.get("productName") or "") for i in shop.inventory] + [str(p["productName"]) for p in DEFAULT_AGRONOMY_CATALOG]
-    names = {clean(p).split()[0] for p in products if clean(p)}
+    names = {clean(str(p["productName"])).split()[0] for p in DEFAULT_AGRONOMY_CATALOG}
+    for item in shop.inventory:
+        # Many products are named with an everyday word (Root, Best, Support), so these say nothing on their own
+        names |= {" ".join(f) for f in name_forms(item) if not (len(f) == 1 and (f[0] in EVERYDAY_NAMES or is_common_word(f[0])))}
+        first = clean(str(item.get("productName") or "")).split()
+        if first and not re.search(r"\d", first[0]) and first[0] not in EVERYDAY_NAMES and not is_common_word(first[0]):
+            names.add(first[0])
     for active in [str(i.get("activeIngredient") or "") for i in shop.inventory] + [str(p["activeIngredient"]) for p in DEFAULT_AGRONOMY_CATALOG]:
         names |= chemicals(active)
-    said = set(clean(answer).split())
-    if any(n in said and n not in shown for n in names if len(n) >= 4):
+    said = f" {clean(answer).replace('.', ' ')} "
+    if any(f" {n} " in said and n not in shown for n in names if len(n) >= 4):
         return True
     return not shop.cards and not shop.actions and bool(re.search(r"\d\s*(ml|g|gm|gram|grams|kg|ltr|liter|litre)\b", answer, flags=re.I))
 
@@ -261,30 +268,53 @@ def customers_in(text: str, shop: Shop) -> list[dict[str, Any]]:
     return part
 
 
+def name_forms(item: dict[str, Any]) -> list[list[str]]:
+    return _name_forms(str(item.get("productName") or ""))
+
+
+@lru_cache(maxsize=20_000)
+def _name_forms(name: str) -> list[list[str]]:
+    """'Top Max (ٹاپ میکس)' can be written either way: [['top', 'max'], ['ٹاپ', 'میکس']]"""
+    parts = re.split(r"[()]", name)
+    return [w for w in (clean(p).split() for p in parts) if w]
+
+
+def _name_length(words: list[str], name: list[str]) -> int:
+    """How many words of the product name stand at the start of `words`."""
+    first = words[0]
+    # An ordinary word must be written exactly like the name: "نے" is not the product "New ..."
+    if first.startswith("§") or len(name[0]) < 3 or (first != name[0] and (len(first) < 4 or is_common_word(first) or same_name(first, name[0]) < 86)):
+        return 0
+    n = 1
+    while n < min(len(words), len(name)) and same_name(words[n], name[n]) >= 86:
+        n += 1
+    return n
+
+
 def product_spans(text: str, shop: Shop) -> tuple[str, list[dict[str, Any]]]:
     """Finds stock items in the text and removes their names, so the 500 in 'Polo 500 SC' is never read as a number."""
     words, found = clean(text).split(), []
-    items = sorted((i for i in shop.inventory if i.get("isActive", True)), key=lambda i: -len(str(i.get("productName") or "")))
-    for item in items:
-        name = clean(str(item.get("productName") or "")).split()
-        if not name or len(name[0]) < 3:
-            continue
-        for i, w in enumerate(words):
-            if w.startswith("§") or same_name(w, name[0]) < 86:
+    items = [(i, name_forms(i), clean(str(i.get("packagingSize") or "")).split()) for i in shop.inventory if i.get("isActive", True)]
+    at = 0
+    while at < len(words):
+        fits = []
+        for item, forms, pack in items:
+            # (words matched, exact spelling, whole name) for the better of the two spellings
+            n, exact, whole = max((n, words[at:at + n] == f[:n], n == len(f)) for f in forms for n in [_name_length(words[at:], f)]) if forms else (0, False, False)
+            if n:
+                size = len(pack) if pack and words[at + n:at + n + len(pack)] == pack else 0
+                fits.append(((n, exact, whole, size), item))
+        if fits:
+            best = max(f for f, _ in fits)
+            same = [i for f, i in fits if f == best]
+            # Two products or two pack sizes fit equally well: the user has to choose
+            query = str(same[0]["_id"]) if len(same) == 1 else " ".join(words[at:at + best[0]])
+            if query in [f["query"] for f in found]:  # the same product said twice is still one line
+                at += best[0]
                 continue
-            j, k = i + 1, 1
-            while j < len(words) and k < len(name) and words[j] == name[k]:
-                j, k = j + 1, k + 1
-            pack = clean(str(item.get("packagingSize") or "")).split()
-            if pack and words[j:j + len(pack)] == pack:
-                j += len(pack)
-            words[i:j] = [f"§{len(found)}"]
-            found.append({"item": item, "brand": name[0]})
-            break
-    # Two pack sizes of one brand: the user has to choose
-    for f in found:
-        same = [i for i in items if clean(str(i.get("productName") or "")).split()[:1] == [f["brand"]]]
-        f["query"] = f["brand"] if len(same) > 1 and clean(str(f["item"]["productName"])) not in clean(text) else str(f["item"]["_id"])
+            found.append({"item": same[0], "query": query})
+            words[at:at + best[0] + best[3]] = [f"§{len(found) - 1}"]
+        at += 1
     return " ".join(words), found
 
 

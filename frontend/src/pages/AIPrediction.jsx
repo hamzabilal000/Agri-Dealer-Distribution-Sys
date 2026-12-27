@@ -12,8 +12,8 @@ const START = [
   { icon: HiOutlineCamera, title: 'Photo khenchein', urdu: 'کیمرے سے تصویر لیں', open: 'camera' },
   { icon: HiOutlinePhotograph, title: 'Photo chunein', urdu: 'گیلری سے تصویر چنیں', open: 'gallery' },
   { icon: HiOutlineLightningBolt, title: 'Fasal ka masla', urdu: 'فصل کا مسئلہ', send: 'Fasal ka masla' },
-  { icon: HiOutlineDocumentText, title: 'Bill banana hai', urdu: 'بل بنانا ہے', type: '2 botal Polo ka bill banao' },
-  { icon: HiOutlineUsers, title: 'Udhaar kis ka hai?', urdu: 'ادھار کس کا ہے؟', send: 'Sab ka udhaar dikhao' },
+  { icon: HiOutlineDocumentText, title: 'Bill banana hai', urdu: 'بل بنانا ہے', type: '2 botal Acephate ka bill banao' },
+  { icon: HiOutlineUsers, title: 'Udhar kis ne dena hai?', urdu: 'ادھار کس نے دینا ہے؟', send: 'Sab ka udhaar dikhao' },
   { icon: HiOutlineChartBar, title: 'Aaj ki sale', urdu: 'آج کی سیل', send: 'Aaj ki sale' },
 ]
 
@@ -25,7 +25,6 @@ export default function AIPrediction() {
   const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [info, setInfo] = useState(null)
-  const [seeding, setSeeding] = useState(false)
   const chatState = useRef({})
   const lastPhoto = useRef('')
   const fileRef = useRef(null)
@@ -125,14 +124,6 @@ export default function AIPrediction() {
 
   const closeWords = useCallback(() => { setWordsOpen(false); loadInfo() }, [])
 
-  const addSamples = async () => {
-    setSeeding(true)
-    try {
-      const { data } = await api.post('/predict/seed-agronomy-stock')
-      toast.success(data.message); loadInfo()
-    } catch (err) { toast.error(err.response?.data?.message || 'Could not add sample products') } finally { setSeeding(false) }
-  }
-
   const newChat = () => { setMessages([]); chatState.current = {}; lastPhoto.current = '' }
 
   return (
@@ -177,11 +168,6 @@ export default function AIPrediction() {
                   </button>
                 ))}
               </div>
-              {info?.stockCount === 0 && (
-                <button type="button" onClick={addSamples} disabled={seeding} className="text-sm font-semibold text-gv-primary underline underline-offset-4 disabled:opacity-60">
-                  {seeding ? 'Adding...' : 'Your stock is empty. Add sample products to try it'}
-                </button>
-              )}
             </div>
           )}
 

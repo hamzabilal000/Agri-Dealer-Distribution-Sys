@@ -14,7 +14,7 @@ async function runAlertChecks() {
     // 1. Low stock alerts
     const allItems = await Inventory.find({ isActive: true }).lean();
     for (const item of allItems) {
-      if (item.quantity <= item.lowStockThreshold) {
+      if (Inventory.isLowStock(item)) {
         const exists = await Notification.findOne({ type: 'low_stock', reference: item._id, isRead: false, isDismissed: false });
         if (!exists) {
           await Notification.create({ type: 'low_stock', category: 'stock_alert', title: 'Low Stock Alert', message: `${item.productName} is at ${item.quantity} ${item.unit} (threshold: ${item.lowStockThreshold})`, reference: item._id, referenceModel: 'Inventory', priority: item.quantity === 0 ? 'critical' : 'high', branchId: item.branchId || null });

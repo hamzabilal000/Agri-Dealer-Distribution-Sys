@@ -115,6 +115,10 @@ T: dict[str, dict[str, str]] = {
         "en": "Only {have} {name} in stock.",
         "roman": "{name} stock mein sirf {have} hain.",
         "ur": "{name} سٹاک میں صرف {have} ہیں۔"},
+    "no_price": {
+        "en": "{name} has no sale price yet. Set it in Inventory first.",
+        "roman": "{name} ki qeemat abhi nahi likhi. Pehle Inventory mein qeemat likhein.",
+        "ur": "{name} کی قیمت ابھی نہیں لکھی۔ پہلے Inventory میں قیمت لکھیں۔"},
     "which_customer": {
         "en": "Which customer?", "roman": "Kaun sa customer?", "ur": "کون سا گاہک؟"},
     "no_customer": {
@@ -196,7 +200,7 @@ LABELS: dict[str, dict[str, str]] = {
     "chip_photo": {"en": "Check a crop photo", "roman": "Fasal ki photo check karein", "ur": "فصل کی تصویر چیک کریں"},
     "chip_problem": {"en": "Crop problem", "roman": "Fasal ka masla", "ur": "فصل کا مسئلہ"},
     "chip_summary": {"en": "Today's sale", "roman": "Aaj ki sale", "ur": "آج کی سیل"},
-    "chip_khata": {"en": "Who owes money?", "roman": "Udhaar kis kis ka hai?", "ur": "ادھار کس کس کا ہے؟"},
+    "chip_khata": {"en": "Who owes money?", "roman": "Udhar kis ne dena hai?", "ur": "ادھار کس نے دینا ہے؟"},
     "chip_low": {"en": "Low stock", "roman": "Kam stock dikhao", "ur": "کم سٹاک دکھاؤ"},
     "chip_not_crop": {"en": "Not a crop", "roman": "Fasal nahi hai", "ur": "فصل نہیں ہے"},
     "chip_yes": {"en": "Yes, this", "roman": "Haan, yehi hai", "ur": "ہاں، یہی ہے"},

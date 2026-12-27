@@ -1,6 +1,7 @@
 """python -m pytest tests      (no internet and no Gemini key needed)"""
 import base64
 import io
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -387,3 +388,61 @@ def test_basic_mode_asks_about_a_new_word_not_the_old_problem():
     state = ask("chawal par blast hai 2 killa")["state"]
     answer = ask("chawal mein lapaita lag gya hai", state)
     assert answer["cards"] == [] and "lapaita" in answer["reply"]
+
+
+# ── The shop's own register (316 names, many of them everyday words) ──
+def register(quantity=20, price=500):
+    rows = json.loads((Path(__file__).resolve().parents[2] / "backend/src/data/register-products.json").read_text(encoding="utf-8"))
+    return [{"_id": r["key"], "productName": f"{r['name']} ({r['urdu']})", "activeIngredient": r.get("chemical", ""), "quantity": quantity, "salePricePerUnit": price,
+             "unit": "pcs", "lowStockThreshold": 10, "isActive": True} for r in rows]
+
+
+@pytest.mark.parametrize("text", ["Udhar kis ne dena hai?", "udhar kis ne dena hai", "ادھار کس نے دینا ہے؟", "Sab ka udhaar dikhao"])
+def test_who_has_to_pay(text):
+    for stock in (CATALOG, register(), register(0, 0)):
+        assert [c["type"] for c in ask(text, inventory=stock)["cards"]] == ["khata"], text
+
+
+@pytest.mark.parametrize("text", sorted(MESSAGES))
+def test_register_names_do_not_change_what_is_understood(text):
+    with_sample, with_register = ask(text), ask(text, inventory=register())
+    for key in ("crop", "problem", "waiting", "kind"):
+        assert with_sample["state"].get(key) == with_register["state"].get(key), (text, key)
+
+
+def test_every_register_name_finds_its_product():
+    stock, wrong = register(), []
+    for item in stock:
+        for form in agent.name_forms(item):
+            name = " ".join(form)
+            if len(form[0]) < 3 or "/" in name:
+                continue
+            _, found = agent.product_spans(f"5 {name} ka bill banao", Shop(inventory=stock))
+            if [f["query"] for f in found] != [item["_id"]]:
+                wrong.append((name, [f["query"] for f in found]))
+    assert not wrong, wrong
+
+
+def test_register_products_without_details_are_safe():
+    empty = register(0, 0)
+    assert ask("kam stock dikhao", inventory=empty)["cards"] == []                     # 316 false alarms otherwise
+    assert ask("kapas pe safed makhi hai", inventory=empty)["cards"][0]["medicine"] is None  # nothing on the shelf, nothing offered
+    assert "qeemat" in ask("2 acephate ka bill banao", inventory=register(20, 0))["reply"]  # never a bill of Rs 0
+    card = ask("kapas pe safed makhi hai", inventory=register())["cards"][0]
+    assert card["medicine"]["dose"] is None and card["notes"]                          # the strength is not known, so no dose is guessed
+
+
+def test_everyday_words_in_a_reply_are_not_medicines():
+    shop = Shop(inventory=register())
+    assert not agent.names_other_medicine("Root rot ke liye best support jaldi check karein, phir confirm karein.", "", shop)
+    assert agent.names_other_medicine("Aap Buprofezin istemal karein.", "", shop)
+    assert agent.names_other_medicine("Ladla istemal karein.", "", shop)
+
+
+def test_shop_questions_are_not_read_as_product_names():
+    stock = register()
+    for text, card in (("aaj ki sale", "summary"), ("aaj ki sale batao", "summary"), ("stock dikhao", "stock"), ("آج کی سیل", "summary")):
+        answer = ask(text, inventory=stock)
+        assert [c["type"] for c in answer["cards"]] == [card] and not answer["actions"], text
+    for word in "aaj ki sale kitni hui kis ne paise dene hain kal ka hisab batao naya customer add karo mera bill banao dukan ka maal kam hai".split():
+        assert not agent.product_spans(word, Shop(inventory=stock))[1], word

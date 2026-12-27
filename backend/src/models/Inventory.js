@@ -146,6 +146,11 @@ const inventorySchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // Products loaded from the shop's paper register (scripts/load-register.js)
+    registerKey: { type: String, default: '', index: true },
+    checkName: { type: Boolean, default: false }, // handwriting was hard to read
+    hiddenByRegister: { type: Boolean, default: false },
+    hiddenByUndo: { type: Boolean, default: false },
   },
   {
     timestamps: true,
@@ -153,9 +158,13 @@ const inventorySchema = new mongoose.Schema(
   }
 );
 
+// A product with no stock and no price was only written down, never stocked. It is not "running low".
+const isLowStock = (item) => item.quantity <= item.lowStockThreshold && !(item.quantity === 0 && !item.salePricePerUnit);
+inventorySchema.statics.isLowStock = isLowStock;
+
 // Virtual: isLowStock
 inventorySchema.virtual('isLowStock').get(function () {
-  return this.quantity <= this.lowStockThreshold;
+  return isLowStock(this);
 });
 
 // Virtual: isExpired
