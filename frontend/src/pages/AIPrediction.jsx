@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { HiOutlineCamera, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
+import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
 import api from '../services/api.js'
 import { shrinkPhoto } from '../utils/photo.js'
 import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
+import CameraModal from '../components/ai/CameraModal.jsx'
 import { textDir } from '../components/ai/labels.js'
 
 const START = [
-  { icon: HiOutlineCamera, title: 'Fasal ki photo', urdu: 'فصل کی تصویر', photo: true },
+  { icon: HiOutlineCamera, title: 'Photo khenchein', urdu: 'کیمرے سے تصویر لیں', open: 'camera' },
+  { icon: HiOutlinePhotograph, title: 'Photo chunein', urdu: 'گیلری سے تصویر چنیں', open: 'gallery' },
   { icon: HiOutlineLightningBolt, title: 'Fasal ka masla', urdu: 'فصل کا مسئلہ', send: 'Fasal ka masla' },
   { icon: HiOutlineDocumentText, title: 'Bill banana hai', urdu: 'بل بنانا ہے', type: '2 botal Polo ka bill banao' },
   { icon: HiOutlineUsers, title: 'Udhaar kis ka hai?', urdu: 'ادھار کس کا ہے؟', send: 'Sab ka udhaar dikhao' },
@@ -18,12 +20,14 @@ export default function AIPrediction() {
   const [messages, setMessages] = useState([])
   const [text, setText] = useState('')
   const [photo, setPhoto] = useState('')
+  const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [info, setInfo] = useState(null)
   const [seeding, setSeeding] = useState(false)
   const chatState = useRef({})
   const lastPhoto = useRef('')
   const fileRef = useRef(null)
+  const phoneCameraRef = useRef(null)
   const inputRef = useRef(null)
   const listRef = useRef(null)
   const lastRef = useRef(null)
@@ -74,10 +78,8 @@ export default function AIPrediction() {
     setText(''); setPhoto('')
   }
 
-  const pickPhoto = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
+  const takePhoto = async (file) => {
+    setCameraOpen(false)
     try {
       setPhoto(await shrinkPhoto(file))
       inputRef.current?.focus()
@@ -85,6 +87,17 @@ export default function AIPrediction() {
       toast.error('Yeh photo khul nahi rahi. JPG ya PNG photo chunein.')
     }
   }
+
+  const pickPhoto = (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (file) takePhoto(file)
+  }
+
+  const closeCamera = useCallback(() => setCameraOpen(false), [])
+  const openGallery = () => { setCameraOpen(false); fileRef.current?.click() }
+  // A phone opens its own camera app, which gives sharper photos. A computer uses the webcam window.
+  const openCamera = () => (window.matchMedia('(pointer: coarse)').matches ? phoneCameraRef.current?.click() : setCameraOpen(true))
 
   const setAction = (id, change) => setMessages((prev) => prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.id === id ? { ...a, ...change } : a)) } : m)))
 
@@ -137,8 +150,8 @@ export default function AIPrediction() {
                 {START.map((s) => (
                   <button
                     key={s.title} type="button" disabled={busy}
-                    onClick={() => (s.photo ? fileRef.current?.click() : s.type ? (setText(s.type), inputRef.current?.focus()) : ask({ message: s.send, quick: true }))}
-                    className={`flex flex-col items-center gap-1.5 rounded-xl border bg-white px-3 py-4 hover:border-gv-accent hover:shadow-md transition ${s.photo ? 'border-gv-accent col-span-2 sm:col-span-1' : 'border-gv-border'}`}
+                    onClick={() => (s.open === 'camera' ? openCamera() : s.open === 'gallery' ? openGallery() : s.type ? (setText(s.type), inputRef.current?.focus()) : ask({ message: s.send, quick: true }))}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border bg-white px-3 py-4 hover:border-gv-accent hover:shadow-md transition ${s.open ? 'border-gv-accent' : 'border-gv-border'}`}
                   >
                     <s.icon className="w-6 h-6 text-gv-primary" />
                     <span className="text-sm font-bold text-gv-text">{s.title}</span>
@@ -205,7 +218,9 @@ export default function AIPrediction() {
           )}
           <form onSubmit={(e) => { e.preventDefault(); send() }} className="flex items-center gap-2">
             <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
-            <button type="button" onClick={() => fileRef.current?.click()} aria-label="Add a crop photo" title="Add a crop photo" className="p-3 rounded-xl border border-gv-border text-gv-primary hover:bg-gv-bg transition"><HiOutlineCamera className="w-6 h-6" /></button>
+            <input ref={phoneCameraRef} type="file" accept="image/*" capture="environment" onChange={pickPhoto} className="hidden" />
+            <button type="button" onClick={openCamera} aria-label="Take a photo" title="Take a photo" className="p-2.5 sm:p-3 rounded-xl border border-gv-border text-gv-primary hover:bg-gv-bg transition"><HiOutlineCamera className="w-6 h-6" /></button>
+            <button type="button" onClick={openGallery} aria-label="Choose a photo" title="Choose a photo" className="p-2.5 sm:p-3 rounded-xl border border-gv-border text-gv-primary hover:bg-gv-bg transition"><HiOutlinePhotograph className="w-6 h-6" /></button>
             <input
               ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} dir="auto" maxLength={2000} aria-label="Your message"
               placeholder="Yahan likhein..."
@@ -217,6 +232,8 @@ export default function AIPrediction() {
           </form>
         </div>
       </div>
+
+      <CameraModal open={cameraOpen} onPhoto={takePhoto} onClose={closeCamera} onGallery={openGallery} />
     </div>
   )
 }
