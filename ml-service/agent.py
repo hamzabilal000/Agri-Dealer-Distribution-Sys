@@ -261,14 +261,19 @@ def customers_in(text: str, shop: Shop) -> list[dict[str, Any]]:
     for c in shop.customers:
         name = clean(str(c.get("name") or "")).split()
         n = len(name)
-        if name and any(all(same_name(a, b) >= 88 for a, b in zip(words[i:i + n], name)) for i in range(len(words) - n + 1)):
+        if name and any(all(_is_name(a, b) for a, b in zip(words[i:i + n], name)) for i in range(len(words) - n + 1)):
             full.append((n, c))
-        elif any(len(p) >= 4 and p not in _NOT_NAMES and same_name(w, p) >= 88 for p in name for w in words):
+        elif any(len(p) >= 4 and p not in _NOT_NAMES and _is_name(w, p) for p in name for w in words):
             part.append(c)
     if full:
         longest = max(n for n, _ in full)
         return [c for n, c in full if n == longest]
     return part
+
+
+def _is_name(word: str, part: str) -> bool:
+    """An ordinary word must be written exactly like the name: "bill" is not the customer Bilal."""
+    return word == part or (not is_common_word(word) and same_name(word, part) >= 88)
 
 
 def name_forms(item: dict[str, Any]) -> list[list[str]]:

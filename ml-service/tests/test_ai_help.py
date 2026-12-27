@@ -507,3 +507,11 @@ def test_every_problem_has_a_short_briefing_without_medicine_names():
             assert all(len(v.split()) <= 36 for v in text.values()), (problem, lang)
             assert not banned & set(" ".join(text.values()).lower().split()), problem
             assert bool(re.search("[\u0600-\u06FF]", text["sign"])) == (lang == "ur"), (problem, lang)
+
+
+def test_the_word_bill_is_not_the_customer_bilal():
+    shop = Shop(inventory=CATALOG, customers=[{"_id": "b", "name": "Bilal Farm"}, {"_id": "a", "name": "Aslam"}])
+    for text in ("2 Coragen aur 1 Polo ka bill banao", "پولو کا بل بناؤ"):
+        assert not agent.customers_in(text, shop), text
+    for text in ("Bilal ka bill banao", "bilaal ko 2 polo udhaar do", "بلال کا بل بناؤ"):
+        assert [c["_id"] for c in agent.customers_in(text, shop)] == ["b"], text

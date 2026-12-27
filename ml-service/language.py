@@ -162,6 +162,13 @@ def _name_sound(word: str) -> str:
     return re.sub(r"(.)\1+", r"\1", out)
 
 
+def _name_letters(word: str) -> str:
+    """Consonants with a repeated sound kept: بلال and Bilal both give bll, but بل (bill) gives bl."""
+    if re.search(r"[\u0600-\u06FF]", word):
+        return "".join(_URDU_SOUND.get(ch, "") for ch in word if ch != "ح")
+    return re.sub(r"[aeiouhvwy]", "", re.sub(r"(.)\1+", r"\1", word))
+
+
 @lru_cache(maxsize=100_000)
 def same_name(a: str, b: str) -> float:
     """Like similar(), and also matches a product or person written in Urdu script."""
@@ -169,6 +176,9 @@ def same_name(a: str, b: str) -> float:
     if score < 84 and bool(re.search(r"[\u0600-\u06FF]", a)) != bool(re.search(r"[\u0600-\u06FF]", b)):
         sa, sb = _name_sound(a), _name_sound(b)
         if sa and sa == sb and (len(sa) >= 3 or max(len(a), len(b)) <= 4):
+            return 90
+        la, lb = _name_letters(a), _name_letters(b)
+        if len(la) >= 3 and la == lb:
             return 90
     return score
 
