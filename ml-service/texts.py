@@ -47,6 +47,10 @@ T: dict[str, dict[str, str]] = {
         "en": "Which insect is on the {crop}?",
         "roman": "{crop} par kaun sa keera hai?",
         "ur": "{crop} پر کون سا کیڑا ہے؟"},
+    "ask_drying": {
+        "en": "The {crop} can dry up for different reasons. Pull out one plant and look at the root. What do you see? If the soil is only dry, give water first.",
+        "roman": "{crop} sookhne ki wajah alag alag ho sakti hai. Aik pauda ukhaar kar jar dekhein. Kya nazar aa raha hai? Agar zameen sirf khushk hai to pehle pani dein.",
+        "ur": "{crop} سوکھنے کی وجہ الگ الگ ہو سکتی ہے۔ ایک پودا اکھاڑ کر جڑ دیکھیں۔ کیا نظر آ رہا ہے؟ اگر زمین صرف خشک ہے تو پہلے پانی دیں۔"},
     "ask_area": {"en": "How much land?", "roman": "Zameen kitni hai?", "ur": "زمین کتنی ہے؟"},
     "not_plant": {
         "en": "This is not a crop photo. Please send a close, clear photo of the leaf, stem or insect.",

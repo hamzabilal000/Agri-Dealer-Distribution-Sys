@@ -63,7 +63,7 @@ def calculate(dose_value: float, dose_unit: str, packaging_size: str | None, sto
         "dose_per_acre": show_amount(*dose),
         "total": show_amount(total, dose[1]),
         "water_liters": round(water, 1),
-        "tanks": max(1, math.ceil(round(water / 20, 6))),
+        "tanks": max(1, math.ceil(round(water / 20, 6))) if water else 0,  # 0: goes in the soil, nothing to mix in a spray tank
         "packs": packs,
         "cost": round(packs * price, 2) if packs is not None and price > 0 else None,
     }

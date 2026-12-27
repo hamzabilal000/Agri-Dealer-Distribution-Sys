@@ -18,7 +18,7 @@ CROPS: dict[str, dict[str, object]] = {
     "Wheat": {"roman": "gandum", "ur": "گندم", "alias": ["wheat", "gandum", "kanak", "گندم", "کنک"]},
     "Rice": {"roman": "chawal", "ur": "چاول", "alias": ["rice", "paddy", "chawal", "dhaan", "dhan", "munji", "چاول", "دھان", "مونجی"]},
     "Maize": {"roman": "makai", "ur": "مکئی", "alias": ["maize", "corn", "makai", "makki", "مکئی"]},
-    "Sugarcane": {"roman": "ganna", "ur": "گنا", "alias": ["sugarcane", "ganna", "kamad", "گنا", "کماد"]},
+    "Sugarcane": {"roman": "ganna", "ur": "گنا", "alias": ["sugarcane", "ganna", "ganne", "gannay", "kamad", "گنا", "کماد"]},
     "Chili": {"roman": "mirch", "ur": "مرچ", "alias": ["chili", "chilli", "mirch", "mirchi", "mirchein", "مرچ"]},
     "Tomato": {"roman": "tamatar", "ur": "ٹماٹر", "alias": ["tomato", "tamatar", "timatar", "ٹماٹر"]},
     "Potato": {"roman": "aloo", "ur": "آلو", "alias": ["potato", "aloo", "alu", "آلو"]},
@@ -62,6 +62,8 @@ PROBLEMS: dict[str, dict[str, object]] = {
     "Fall Armyworm": {"roman": "fall armyworm (lashkari sundi)", "ur": "فال آرمی ورم", "alias": ["fall armyworm", "armyworm", "army worm", "fauji sundi", "lashkari sundi", "لشکری سنڈی"]},
     "Stem Borer": {"roman": "tane ki sundi", "ur": "تنے کی سنڈی", "alias": ["stem borer", "borer", "tane ki sundi", "tana chhedak", "tana sundi", "tna sundi", "gobh ki sundi", "تنے کی سنڈی"]},
     "Bollworm": {"roman": "sundi", "ur": "سنڈی", "alias": ["bollworm", "sundi", "sundiyan", "caterpillar", "سنڈی", "سنڈیاں"]},
+    "Termite": {"roman": "deemak (seunk)", "ur": "دیمک (سیونک)", "alias": ["termite", "termites", "white ant", "white ants", "deemak", "dimak", "demak", "seunk", "seunkh", "siunk", "seonk",
+                "seonkh", "sionk", "syunk", "seenk", "deemak lagi", "دیمک", "سیونک", "سیونکھ", "سینک"]},
     "Mite": {"roman": "jooen (mites)", "ur": "جوئیں", "alias": ["mite", "mites", "spider mites", "jooen", "جوئیں"]},
     "Yellow Rust": {"roman": "peeli kungi", "ur": "پیلی کنگی", "alias": ["yellow rust", "peeli kungi", "pila zung", "peela zang", "stripe rust", "پیلی کنگی"]},
     "Brown Rust": {"roman": "bhoori kungi", "ur": "بھوری کنگی", "alias": ["brown rust", "leaf rust", "bhoori kungi", "bhura zung", "بھوری کنگی"]},
@@ -78,7 +80,7 @@ PROBLEMS: dict[str, dict[str, object]] = {
     "Downy Mildew": {"roman": "rooeen daar phaphoondi", "ur": "روئیں دار پھپھوندی", "alias": ["downy mildew", "روئیں دار پھپھوندی"]},
     "Powdery Mildew": {"roman": "safoofi phaphoondi", "ur": "سفوفی پھپھوندی", "alias": ["powdery mildew", "safoofi phaphoondi", "سفوفی پھپھوندی"]},
     "Leaf Spot": {"roman": "pattay ke dhabbay", "ur": "پتوں کے دھبے", "alias": ["leaf spot", "leaf spots", "spots", "dhabbay", "dhabbe", "daagh", "دھبے", "داغ"]},
-    "Root Rot": {"roman": "jar galna / sookha", "ur": "جڑ کا گلاؤ / سوکھا", "alias": ["root rot", "wilt", "damping off", "jar galna", "jar gal", "sookh rahi", "sookh rha", "sookh gaya", "sokha", "sokra", "sukh rahi", "sukha", "murjha", "ukhera", "سوکھ", "مرجھا", "جڑ گل"]},
+    "Root Rot": {"roman": "jar galna / sookha", "ur": "جڑ کا گلاؤ / سوکھا", "alias": ["root rot", "wilt", "damping off", "jar galna", "jar gal", "sokha", "sokra", "ukhera", "جڑ گل"]},
     "Red Rot": {"roman": "ratta rog", "ur": "رتہ روگ", "alias": ["red rot", "ratta rog", "رتہ روگ"]},
     "Smut": {"roman": "kangiari", "ur": "کانگیاری", "alias": ["smut", "flag smut", "kangiari", "کانگیاری"]},
     "Canker": {"roman": "canker (kohr)", "ur": "کینکر (کوڑھ)", "alias": ["canker", "kohr", "کینکر"]},
@@ -97,6 +99,9 @@ KINDS: dict[str, list[str]] = {
     "fungus": ["ulli", "uli", "ully", "phaphoondi", "phaphundi", "phaphoond", "phapoondi", "fungus", "fungal", "fangas", "fangus", "mold", "mould",
                "اُلی", "الی", "اولی", "پھپھوندی", "پھپھوند", "پھپھوندی", "فنگس"],
     "insect": ["keera", "keeray", "keere", "keray", "kera", "kira", "kiray", "keeron", "makora", "makoray", "insect", "insects", "pest", "کیڑا", "کیڑے", "کیڑوں", "مکوڑا"],
+    # A drying plant can be root rot, termite, a borer or thirst. Each needs something else.
+    "drying": ["sookh", "sukh", "sookha", "sukha", "sookhi", "sukhi", "sookhna", "sookhne", "murjha", "murjhana", "murjhaya", "murjhai", "drying", "dried", "wilting",
+               "سوکھ", "سوکھا", "سوکھی", "سوکھنے", "مرجھا", "مرجھانا", "مرجھائی"],
 }
 
 # Common spelling differences that the fuzzy match would treat as different words

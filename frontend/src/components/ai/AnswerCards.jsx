@@ -53,7 +53,7 @@ function TreatmentCard({ card, onBill, onWrong, busy }) {
               </div>
             ))}
           </dl>
-          {dose && (
+          {dose?.tanks > 0 && (
             <p className="mt-3 text-sm text-gv-text">
               <strong>{t.mix}:</strong> <bdi>{dose.total}</bdi> + <bdi>{dose.water_liters} L</bdi> {t.water} = {dose.tanks} {t.tanks}
             </p>
@@ -73,7 +73,7 @@ function TreatmentCard({ card, onBill, onWrong, busy }) {
         <div className="mx-4 mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
           <p className="text-sm font-bold text-amber-900">{t.noMedicine}</p>
           <ul className="mt-1 text-sm text-amber-900">
-            {card.market.map((m) => <li key={m.name}><bdi className="font-bold">{m.name}</bdi> <bdi className="text-xs">({m.active})</bdi></li>)}
+            {card.market.map((m) => <li key={m.name}><bdi className="font-bold">{m.name}</bdi> {m.active && <bdi className="text-xs">({m.active})</bdi>}</li>)}
           </ul>
         </div>
       )}

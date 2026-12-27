@@ -370,6 +370,17 @@ GROUPS: dict[str, dict[str, Any]] = {
             "en": "Spray early morning or evening and cover the underside of the leaves. Do not use the same medicine every time.",
             "roman": "Subah sawere ya shaam ko spray karein, pattay ka neecha hissa zaroor geela karein. Har dafa aik hi dawai na dalein.",
             "ur": "صبح سویرے یا شام کو سپرے کریں، پتے کا نچلا حصہ ضرور گیلا کریں۔ ہر دفعہ ایک ہی دوا نہ ڈالیں۔"}},
+    # Works in the soil, not as a leaf spray. No dose is kept here: it must come from the product's own label.
+    "termite": {
+        "actives": ["Chlorpyrifos", "Fipronil"], "phi": 0, "water": 0,
+        "what": {
+            "en": "Termites live in the soil and eat the root and stem, so the plant dries up.",
+            "roman": "Deemak (seunk) zameen mein rehti hai aur jar aur tana khati hai, is liye pauda sookh jata hai.",
+            "ur": "دیمک (سیونک) زمین میں رہتی ہے اور جڑ اور تنا کھاتی ہے، اس لیے پودا سوکھ جاتا ہے۔"},
+        "how": {
+            "en": "Pull out a dry plant and look for termites on the root first. This medicine goes in the soil with irrigation water, not on the leaves. Do not leave the field dry.",
+            "roman": "Pehle sookha pauda ukhaar kar jar par deemak dekh lein. Yeh dawai pani ke saath zameen mein jati hai, patton par spray nahi hoti. Khet ko khushk na chhorein.",
+            "ur": "پہلے سوکھا پودا اکھاڑ کر جڑ پر دیمک دیکھ لیں۔ یہ دوا پانی کے ساتھ زمین میں جاتی ہے، پتوں پر سپرے نہیں ہوتی۔ کھیت کو خشک نہ چھوڑیں۔"}},
     "chewing": {
         "actives": ["Chlorantraniliprole", "Emamectin", "Lambda-Cyhalothrin"], "phi": 14, "water": 100,
         "what": {
@@ -455,6 +466,7 @@ GROUPS: dict[str, dict[str, Any]] = {
 # First match wins. A problem that matches nothing is "unknown" and gets no medicine.
 _RULES: list[tuple[str, tuple[str, ...]]] = [
     ("healthy", ("healthy",)),
+    ("termite", ("termite",)),  # before "mite"
     ("mite", ("mite",)),
     ("sucking", ("whitefly", "white fly", "aphid", "jassid", "thrips", "mealybug", "mealy bug", "hopper")),
     ("chewing", ("worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi", "folder", "roller")),
@@ -605,4 +617,7 @@ def market_options(problem: str) -> list[dict[str, str]]:
             if chemicals(active) & chemicals(p["activeIngredient"]) and p["productName"] not in [o["name"] for o in out]:
                 out.append({"name": p["productName"], "active": p["activeIngredient"]})
                 break
+        else:
+            if not any(chemicals(active) & chemicals(p["activeIngredient"]) for p in DEFAULT_AGRONOMY_CATALOG):
+                out.append({"name": active, "active": ""})  # no known brand, so ask the company for this medicine
     return out[:3]

@@ -276,7 +276,8 @@ def test_every_suggested_problem_leads_to_a_safe_answer():
     for kind, crops in BY_KIND.items():
         for crop, problems in crops.items():
             for problem in problems:
-                assert (problem_group(problem) in fungus_ok) == (kind == "fungus"), problem
+                if kind != "drying":  # drying can be a disease or an insect
+                    assert (problem_group(problem) in fungus_ok) == (kind == "fungus"), problem
                 for lang in ("en", "roman", "ur"):
                     assert find_problem(Shop(lang=lang).problem_name(problem)) == problem, (lang, problem)
 
@@ -313,6 +314,10 @@ MESSAGES = {
     "makai mein sundi hai": ("Maize", "Bollworm"),
     "chawal mein tane ki sundi hai": ("Rice", "Stem Borer"),
     "safed makhi se kapas ke pattay peele ho gaye": ("Cotton", "Whitefly"),
+    "makki ki fasal main seunkh lgg rhi hai": ("Maize", "Termite"), "ganne mein deemak lagi hai": ("Sugarcane", "Termite"), "مکئی میں سیونک لگ گئی ہے": ("Maize", "Termite"),
+    "gandum ki jar gal rahi hai": ("Wheat", "Root Rot"),
+    # drying is a sign, not a disease
+    "makki sookh rahi hai": None, "kapas murjha gayi hai": None, "گندم سوکھ رہی ہے": None, "my maize is drying": None,
     # fungus or insect, but which one?
     "chawal ki fasal meein ulli lgg gyi hai": None, "چاول میں اُلی لگ گئی ہے": None, "kapas mein keera hai": None, "gandum fungus": None,
     # words nobody taught us
@@ -336,7 +341,7 @@ def test_a_wrong_model_can_never_show_a_wrong_medicine(text, gemini):
     basic = ask(text)
     assert medicine_cards(basic) == allowed
     assert allowed or basic["chips"], "it must ask something useful"
-    for crop in ("Rice", "Cotton"):
+    for crop in {"Rice", "Cotton", ask(text)["state"].get("crop") or "Maize"}:  # the right crop with a wrong problem is the most likely mistake
         for problem in [*PROBLEMS, "Something New"]:
             gemini(tool("recommend_treatment", crop=crop, problem=problem), AIMessage("Virtako 40 g fi killa dein. Confirm daba dein."), AIMessage("ok"))
             smart = ask(text)
@@ -446,3 +451,20 @@ def test_shop_questions_are_not_read_as_product_names():
         assert [c["type"] for c in answer["cards"]] == [card] and not answer["actions"], text
     for word in "aaj ki sale kitni hui kis ne paise dene hain kal ka hisab batao naya customer add karo mera bill banao dukan ka maal kam hai".split():
         assert not agent.product_spans(word, Shop(inventory=stock))[1], word
+
+
+def test_termite_gets_a_soil_medicine_without_a_guessed_dose():
+    text = "makki ki fasal main seunkh lgg rhi hai"
+    none = ask(text)["cards"][0]
+    assert none["medicine"] is None and [m["name"] for m in none["market"]] == ["Chlorpyrifos", "Fipronil"]
+    card = ask(text, inventory=register())["cards"][0]
+    assert "Chlorpyrifos" in card["medicine"]["name"] and card["medicine"]["dose"] is None and card["notes"]
+    labelled = ask(text, inventory=[item("Lab", "Chlorpyrifos 40 EC", dosePerAcreValue=1000, dosePerAcreUnit="ml")])["cards"][0]["medicine"]["dose"]
+    assert labelled["packs"] == 2 and labelled["tanks"] == 0  # soil medicine: no spray tanks
+
+
+def test_drying_leads_to_the_right_question():
+    first = ask("makki sookh rahi hai")
+    assert first["state"]["crop"] == "Maize" and any("eemak" in c["label"] for c in first["chips"]) and any("Jar gal" in c["label"] for c in first["chips"])
+    chip = next(c for c in first["chips"] if "eemak" in c["label"])
+    assert medicine_cards(ask(chip["send"], state=first["state"])) == [("Makai", "Deemak (seunk)")]

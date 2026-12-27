@@ -18,16 +18,16 @@ from texts import label, money, say
 
 COMMON_PROBLEMS = {
     "Cotton": ["Whitefly", "Jassid", "Pink Bollworm", "Leaf Curl Virus", "Mealybug", "Root Rot"],
-    "Wheat": ["Yellow Rust", "Brown Rust", "Aphid", "Smut", "Yellowing", "Root Rot"],
+    "Wheat": ["Yellow Rust", "Brown Rust", "Aphid", "Termite", "Smut", "Yellowing", "Root Rot"],
     "Rice": ["Stem Borer", "Leaf Folder", "Leaf Blast", "Brown Spot", "Sheath Blight", "Yellowing"],
-    "Maize": ["Fall Armyworm", "Stem Borer", "Leaf Spot", "Yellowing"],
-    "Sugarcane": ["Stem Borer", "Red Rot", "Rust", "Yellowing"],
+    "Maize": ["Fall Armyworm", "Stem Borer", "Termite", "Leaf Spot", "Yellowing"],
+    "Sugarcane": ["Stem Borer", "Termite", "Red Rot", "Rust", "Yellowing"],
     "Potato": ["Late Blight", "Early Blight", "Aphid"],
     "Tomato": ["Early Blight", "Late Blight", "Bollworm", "Leaf Curl Virus", "Whitefly"],
     "Citrus": ["Canker", "Leaf Spot", "Aphid", "Yellowing"],
     "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"],
 }
-# When the user said only "fungus" (ulli) or "insect" (keera)
+# When the user said only "fungus" (ulli), "insect" (keera) or "drying" (sookh rahi hai)
 BY_KIND = {
     "fungus": {
         "Rice": ["Leaf Blast", "Brown Spot", "Sheath Blight", "False Smut"], "Wheat": ["Yellow Rust", "Brown Rust", "Smut", "Powdery Mildew"],
@@ -35,9 +35,12 @@ BY_KIND = {
         "Potato": ["Late Blight", "Early Blight", "Root Rot"], "Tomato": ["Late Blight", "Early Blight", "Root Rot"],
         "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"], "": ["Leaf Spot", "Powdery Mildew", "Downy Mildew", "Root Rot"]},
     "insect": {
-        "Rice": ["Stem Borer", "Leaf Folder", "Jassid"], "Wheat": ["Aphid", "Fall Armyworm"], "Maize": ["Fall Armyworm", "Stem Borer", "Aphid"],
-        "Cotton": ["Whitefly", "Jassid", "Thrips", "Pink Bollworm", "Mealybug"], "Sugarcane": ["Stem Borer"],
-        "": ["Whitefly", "Aphid", "Jassid", "Thrips", "Bollworm", "Mite"]},
+        "Rice": ["Stem Borer", "Leaf Folder", "Jassid"], "Wheat": ["Aphid", "Fall Armyworm", "Termite"], "Maize": ["Fall Armyworm", "Stem Borer", "Aphid", "Termite"],
+        "Cotton": ["Whitefly", "Jassid", "Thrips", "Pink Bollworm", "Mealybug"], "Sugarcane": ["Stem Borer", "Termite"],
+        "": ["Whitefly", "Aphid", "Jassid", "Thrips", "Bollworm", "Mite", "Termite"]},
+    "drying": {
+        "Rice": ["Root Rot", "Stem Borer"], "Maize": ["Termite", "Root Rot", "Stem Borer"], "Sugarcane": ["Termite", "Red Rot", "Stem Borer", "Root Rot"],
+        "": ["Termite", "Root Rot"]},
 }
 OTHER_CROPS = ["Whitefly", "Aphid", "Bollworm", "Leaf Spot", "Yellowing", "Root Rot"]
 MAIN_CROPS = ["Cotton", "Wheat", "Rice", "Maize", "Sugarcane", "Potato", "Tomato", "Chili"]
