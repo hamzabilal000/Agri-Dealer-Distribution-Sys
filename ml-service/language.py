@@ -57,7 +57,7 @@ PROBLEMS: dict[str, dict[str, object]] = {
     "Pink Bollworm": {"roman": "gulabi sundi", "ur": "گلابی سنڈی", "alias": ["pink bollworm", "gulabi sundi", "گلابی سنڈی"]},
     "American Bollworm": {"roman": "amreeki sundi", "ur": "امریکن سنڈی", "alias": ["american bollworm", "amreeki sundi", "american sundi", "امریکن سنڈی"]},
     "Fall Armyworm": {"roman": "fall armyworm (lashkari sundi)", "ur": "فال آرمی ورم", "alias": ["fall armyworm", "armyworm", "army worm", "fauji sundi", "lashkari sundi", "لشکری سنڈی"]},
-    "Stem Borer": {"roman": "tane ki sundi", "ur": "تنے کی سنڈی", "alias": ["stem borer", "borer", "tane ki sundi", "tana chhedak", "tana sundi", "tna sundi", "تنے کی سنڈی"]},
+    "Stem Borer": {"roman": "tane ki sundi", "ur": "تنے کی سنڈی", "alias": ["stem borer", "borer", "tane ki sundi", "tana chhedak", "tana sundi", "tna sundi", "gobh ki sundi", "تنے کی سنڈی"]},
     "Bollworm": {"roman": "sundi", "ur": "سنڈی", "alias": ["bollworm", "sundi", "sundiyan", "caterpillar", "سنڈی", "سنڈیاں"]},
     "Mite": {"roman": "jooen (mites)", "ur": "جوئیں", "alias": ["mite", "mites", "spider mites", "jooen", "جوئیں"]},
     "Yellow Rust": {"roman": "peeli kungi", "ur": "پیلی کنگی", "alias": ["yellow rust", "peeli kungi", "pila zung", "peela zang", "stripe rust", "پیلی کنگی"]},
@@ -67,17 +67,33 @@ PROBLEMS: dict[str, dict[str, object]] = {
     "Late Blight": {"roman": "pichheta jhulsao", "ur": "پچھیتا جھلساؤ", "alias": ["late blight", "pichheta jhulsa", "pichheta jhulsao", "پچھیتا جھلساؤ"]},
     "Early Blight": {"roman": "ageta jhulsao", "ur": "اگیتا جھلساؤ", "alias": ["early blight", "ageta jhulsa", "ageta jhulsao", "اگیتا جھلساؤ"]},
     "Bacterial Leaf Blight": {"roman": "jarasimi jhulsao", "ur": "جراثیمی جھلساؤ", "alias": ["bacterial leaf blight", "bacterial blight", "jarasimi jhulsao", "جراثیمی جھلساؤ"]},
-    "Leaf Blast": {"roman": "rice blast", "ur": "بلاسٹ", "alias": ["blast", "leaf blast", "neck blast", "rice blast", "بلاسٹ"]},
+    "Sheath Blight": {"roman": "tanay par dhabbay (sheath blight)", "ur": "تنے پر دھبے (شیتھ بلائٹ)", "alias": ["sheath blight", "tanay par dhabbay", "tane par dhabbe", "تنے پر دھبے", "شیتھ بلائٹ"]},
+    "Brown Spot": {"roman": "bhooray dhabbay (brown spot)", "ur": "بھورے دھبے (براؤن سپاٹ)", "alias": ["brown spot", "bhooray dhabbay", "bhure dhabbe", "بھورے دھبے", "براؤن سپاٹ"]},
+    "False Smut": {"roman": "peelay golay daanon par (false smut)", "ur": "دانوں پر پیلے گولے (فالس سمٹ)", "alias": ["false smut", "peelay golay", "haldi rog", "پیلے گولے", "فالس سمٹ"]},
+    "Leaf Folder": {"roman": "patta lapait sundi", "ur": "پتہ لپیٹ سنڈی", "alias": ["leaf folder", "leaf roller", "patta lapait sundi", "patta lapait", "پتہ لپیٹ سنڈی", "پتہ لپیٹ"]},
+    "Leaf Blast": {"roman": "ankh jaise dhabbay (blast)", "ur": "آنکھ جیسے دھبے (بلاسٹ)", "alias": ["ankh jaise dhabbay", "aankh jaise dhabbe", "آنکھ جیسے دھبے", "blast", "leaf blast", "neck blast", "rice blast", "بلاسٹ"]},
     "Downy Mildew": {"roman": "rooeen daar phaphoondi", "ur": "روئیں دار پھپھوندی", "alias": ["downy mildew", "روئیں دار پھپھوندی"]},
     "Powdery Mildew": {"roman": "safoofi phaphoondi", "ur": "سفوفی پھپھوندی", "alias": ["powdery mildew", "safoofi phaphoondi", "سفوفی پھپھوندی"]},
     "Leaf Spot": {"roman": "pattay ke dhabbay", "ur": "پتوں کے دھبے", "alias": ["leaf spot", "leaf spots", "spots", "dhabbay", "dhabbe", "daagh", "دھبے", "داغ"]},
-    "Root Rot": {"roman": "jar galna / sookha", "ur": "جڑ کا گلاؤ / سوکھا", "alias": ["root rot", "wilt", "damping off", "jar galna", "jar gal", "sookh rahi", "sookh rha", "sookh gaya", "sukh rahi", "sukha", "murjha", "ukhera", "سوکھ", "مرجھا", "جڑ گل"]},
+    "Root Rot": {"roman": "jar galna / sookha", "ur": "جڑ کا گلاؤ / سوکھا", "alias": ["root rot", "wilt", "damping off", "jar galna", "jar gal", "sookh rahi", "sookh rha", "sookh gaya", "sokha", "sokra", "sukh rahi", "sukha", "murjha", "ukhera", "سوکھ", "مرجھا", "جڑ گل"]},
     "Red Rot": {"roman": "ratta rog", "ur": "رتہ روگ", "alias": ["red rot", "ratta rog", "رتہ روگ"]},
     "Smut": {"roman": "kangiari", "ur": "کانگیاری", "alias": ["smut", "flag smut", "kangiari", "کانگیاری"]},
     "Canker": {"roman": "canker (kohr)", "ur": "کینکر (کوڑھ)", "alias": ["canker", "kohr", "کینکر"]},
     "Anthracnose": {"roman": "anthracnose", "ur": "اینتھراکنوز", "alias": ["anthracnose", "اینتھراکنوز"]},
     "Yellowing": {"roman": "peelapan", "ur": "پیلا پن", "alias": ["yellowing", "peela", "peeli", "peele", "peelay", "pila", "pili", "pilay", "peelapan", "zard", "پیلا", "پیلی", "پیلے", "زرد"]},
     "Healthy": {"roman": "sehatmand", "ur": "صحت مند", "alias": ["healthy", "sehatmand", "صحت مند"]},
+}
+
+# The names we show on buttons must always be understood when they come back
+for _table in (CROPS, PROBLEMS):
+    for _info in _table.values():
+        _info["alias"] = list(dict.fromkeys([*_info["alias"], _info["roman"], _info["ur"]]))  # type: ignore[misc]
+
+# Words that say only "a fungus" or "an insect". Which one it is decides the medicine, so we ask.
+KINDS: dict[str, list[str]] = {
+    "fungus": ["ulli", "uli", "ully", "phaphoondi", "phaphundi", "phaphoond", "phapoondi", "fungus", "fungal", "fangas", "fangus", "mold", "mould",
+               "اُلی", "الی", "اولی", "پھپھوندی", "پھپھوند", "پھپھوندی", "فنگس"],
+    "insect": ["keera", "keeray", "keere", "keray", "kera", "kira", "kiray", "keeron", "makora", "makoray", "insect", "insects", "pest", "کیڑا", "کیڑے", "کیڑوں", "مکوڑا"],
 }
 
 # Common spelling differences that the fuzzy match would treat as different words
@@ -159,8 +175,21 @@ def _best_alias(text: str, table: dict[str, dict[str, object]], cutoff: float = 
     return best[2] if best else None
 
 
+def find_kind(text: str) -> str | None:
+    """'fungus' or 'insect' when the text says only that, without naming the problem."""
+    words = clean(text).split()
+    for kind, names in KINDS.items():
+        if any(similar(w, clean(n)) >= (100 if len(w) < 6 else 88) for w in words for n in names):
+            return kind
+    return None
+
+
+_KIND_WORDS = {clean(n) for names in KINDS.values() for n in names}
+
+
 def find_crop(text: str) -> str | None:
-    return _best_alias(clean(text), CROPS)
+    # "keera" (insect) is one letter away from "kheera" (cucumber), so take such words out first
+    return _best_alias(" ".join(w for w in clean(text).split() if w not in _KIND_WORDS), CROPS)
 
 
 def find_problem(text: str) -> str | None:

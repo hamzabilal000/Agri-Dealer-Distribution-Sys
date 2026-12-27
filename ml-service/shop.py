@@ -26,6 +26,18 @@ COMMON_PROBLEMS = {
     "Citrus": ["Canker", "Leaf Spot", "Aphid", "Yellowing"],
     "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"],
 }
+# When the user said only "fungus" (ulli) or "insect" (keera)
+BY_KIND = {
+    "fungus": {
+        "Rice": ["Leaf Blast", "Brown Spot", "Sheath Blight", "False Smut"], "Wheat": ["Yellow Rust", "Brown Rust", "Smut", "Powdery Mildew"],
+        "Cotton": ["Leaf Spot", "Root Rot"], "Maize": ["Leaf Spot", "Rust", "Root Rot"], "Sugarcane": ["Red Rot", "Rust", "Smut"],
+        "Potato": ["Late Blight", "Early Blight", "Root Rot"], "Tomato": ["Late Blight", "Early Blight", "Root Rot"],
+        "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"], "": ["Leaf Spot", "Powdery Mildew", "Downy Mildew", "Root Rot"]},
+    "insect": {
+        "Rice": ["Stem Borer", "Leaf Folder", "Jassid"], "Wheat": ["Aphid", "Fall Armyworm"], "Maize": ["Fall Armyworm", "Stem Borer", "Aphid"],
+        "Cotton": ["Whitefly", "Jassid", "Thrips", "Pink Bollworm", "Mealybug"], "Sugarcane": ["Stem Borer"],
+        "": ["Whitefly", "Aphid", "Jassid", "Thrips", "Bollworm", "Mite"]},
+}
 OTHER_CROPS = ["Whitefly", "Aphid", "Bollworm", "Leaf Spot", "Yellowing", "Root Rot"]
 MAIN_CROPS = ["Cotton", "Wheat", "Rice", "Maize", "Sugarcane", "Potato", "Tomato", "Chili"]
 
@@ -119,10 +131,13 @@ class Shop:
             self.chip(label("chip_not_crop", self.lang))
         return self.say("ask_crop_photo" if photo else "ask_crop")
 
-    def ask_problem(self, crop: str, photo: bool = False) -> str:
-        self.state.update(crop=crop, waiting="problem", problem=None)
-        for p in COMMON_PROBLEMS.get(crop, OTHER_CROPS):
+    def ask_problem(self, crop: str, photo: bool = False, kind: str | None = None) -> str:
+        self.state.update(crop=crop, waiting="problem", problem=None, kind=None)
+        options = BY_KIND[kind].get(crop, BY_KIND[kind][""]) if kind in BY_KIND else COMMON_PROBLEMS.get(crop, OTHER_CROPS)
+        for p in options:
             self.chip(self.problem_name(p))
+        if kind in BY_KIND:
+            return self.say(f"ask_{kind}", crop=self.crop_name(crop))
         return self.say("ask_problem_photo" if photo else "ask_problem", crop=self.crop_name(crop))
 
     def treatment(self, crop: str, problem: str, area_value: float | None = None, area_unit: str | None = None, sure: bool = True) -> str:

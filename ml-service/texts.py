@@ -23,6 +23,14 @@ T: dict[str, dict[str, str]] = {
         "en": "I am not sure from this photo. What do you see on the {crop}?",
         "roman": "Is photo se pakka pata nahi chal raha. {crop} par kya nazar aa raha hai?",
         "ur": "اس تصویر سے پکا پتا نہیں چل رہا۔ {crop} پر کیا نظر آ رہا ہے؟"},
+    "ask_fungus": {
+        "en": "There are different kinds of fungus, and each needs its own medicine. What do you see on the {crop}?",
+        "roman": "Ulli (phaphoondi) kai qisam ki hoti hai aur har aik ki dawai alag hai. {crop} par kya nazar aa raha hai?",
+        "ur": "اُلی (پھپھوندی) کئی قسم کی ہوتی ہے اور ہر ایک کی دوا الگ ہے۔ {crop} پر کیا نظر آ رہا ہے؟"},
+    "ask_insect": {
+        "en": "Which insect is on the {crop}?",
+        "roman": "{crop} par kaun sa keera hai?",
+        "ur": "{crop} پر کون سا کیڑا ہے؟"},
     "ask_area": {"en": "How much land?", "roman": "Zameen kitni hai?", "ur": "زمین کتنی ہے؟"},
     "not_plant": {
         "en": "This is not a crop photo. Please send a close, clear photo of the leaf, stem or insect.",

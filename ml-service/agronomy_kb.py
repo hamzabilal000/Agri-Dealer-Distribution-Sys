@@ -457,7 +457,7 @@ _RULES: list[tuple[str, tuple[str, ...]]] = [
     ("healthy", ("healthy",)),
     ("mite", ("mite",)),
     ("sucking", ("whitefly", "white fly", "aphid", "jassid", "thrips", "mealybug", "mealy bug", "hopper")),
-    ("chewing", ("worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi")),
+    ("chewing", ("worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi", "folder", "roller")),
     ("virus", ("virus", "viral", "mosaic", "curl", "tungro", "greening")),
     ("bacterial", ("bacterial", "canker", "moko", "xanthomonas")),
     ("rust", ("rust", "blast", "smut", "scald")),

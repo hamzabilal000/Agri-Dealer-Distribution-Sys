@@ -254,3 +254,51 @@ def test_service_needs_the_key(monkeypatch):
     monkeypatch.setenv("AI_SERVICE_KEY", "secret")
     assert client.post("/agent/chat", json={"message": "salam"}, headers={"x-service-key": "wrong"}).status_code == 403
     assert client.post("/agent/chat", json={"message": "salam"}, headers={"x-service-key": "secret"}).json()["chips"]
+
+
+# ── "Ulli" (fungus) was once answered with a worm medicine ──
+@pytest.mark.parametrize("text", ["chawal ki fasal meein ulli lgg gyi hai", "چاول میں اُلی لگ گئی ہے", "rice par phaphundi hai", "dhaan fungus"])
+def test_fungus_is_never_answered_as_an_insect(text, gemini):
+    basic = ask(text)
+    assert basic["cards"] == [] and len(basic["chips"]) == 4
+    gemini(tool("recommend_treatment", crop="Rice", problem="Stem Borer"), AIMessage("Virtako 1050 ka hai. Confirm daba dein."), AIMessage("x"))
+    smart = ask(text)
+    assert smart["cards"] == [] and len(smart["chips"]) == 4 and "Confirm" not in smart["reply"]
+
+
+def test_every_suggested_problem_leads_to_a_safe_answer():
+    from shop import BY_KIND
+    fungus_ok = {"rust", "late_blight", "root", "leaf_fungus"}
+    for kind, crops in BY_KIND.items():
+        for crop, problems in crops.items():
+            for problem in problems:
+                assert (problem_group(problem) in fungus_ok) == (kind == "fungus"), problem
+                for lang in ("en", "roman", "ur"):
+                    assert find_problem(Shop(lang=lang).problem_name(problem)) == problem, (lang, problem)
+
+
+def test_fungus_follow_up():
+    first = ask("ulli lag gayi hai")
+    second = ask("Chawal", first["state"])
+    assert second["cards"] == [] and "Ankh jaise dhabbay (blast)" in [c["label"] for c in second["chips"]]
+    card = ask("Ankh jaise dhabbay (blast)", second["state"])["cards"][0]
+    assert card["medicine"]["name"] == "Nativo 75% WG"
+
+
+def test_insect_word_is_not_cucumber():
+    assert find_crop("keera lag gaya hai") is None and find_crop("kheera") == "Cucumber"
+    assert ask("chawal mein keera hai")["chips"]
+
+
+def test_model_is_corrected_when_it_changes_the_problem(gemini):
+    gemini(tool("recommend_treatment", crop="Wheat", problem="Aphid"), tool("recommend_treatment", crop="Wheat", problem="Yellow Rust"), AIMessage("Yeh dawai dein."))
+    cards = ask("gandum mein peeli kungi hai")["cards"]
+    assert [c["problem"] for c in cards] == ["Peeli kungi"]
+
+
+def test_every_button_is_understood_when_tapped():
+    from language import CROPS, PROBLEMS, local_name
+    for lang in ("en", "roman", "ur"):
+        assert all(find_crop(local_name(CROPS, c, lang)) == c for c in CROPS), lang
+        wrong = [p for p in PROBLEMS if find_problem(local_name(PROBLEMS, p, lang)) != p]
+        assert wrong == [], lang
