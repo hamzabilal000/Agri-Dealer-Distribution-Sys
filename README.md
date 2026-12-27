@@ -11,7 +11,8 @@ branches, reports, and AI Help in English, Urdu and Roman Urdu.
 
 ## Run it on your computer
 
-Copy `.env.example` to `.env` in each folder and fill it in. Then, in three terminals:
+Copy `.env.example` to `.env` in each folder and fill it in. On Windows, double-click `start-local.bat`.
+Or use three terminals:
 
 ```bash
 cd ml-service && pip install -r requirements.txt && uvicorn app:app --port 8000
