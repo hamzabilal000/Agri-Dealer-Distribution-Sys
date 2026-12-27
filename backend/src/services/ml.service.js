@@ -1,96 +1,27 @@
 const axios = require('axios');
+const { httpError } = require('../utils/httpError');
 
-const getBaseUrl = () => (process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const client = axios.create({ maxBodyLength: 30 * 1024 * 1024, maxContentLength: 30 * 1024 * 1024 });
+const baseUrl = () => (process.env.ML_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 
-function handleMlError(error, fallbackMessage) {
-  const status = error.response?.status || 502;
-  const message =
-    error.response?.data?.detail ||
-    error.response?.data?.message ||
-    fallbackMessage ||
-    'Python AI service is not available.';
-  const serviceError = new Error(message);
-  serviceError.statusCode = status;
-  throw serviceError;
-}
-
-async function requestHealth() {
+async function call(method, path, { data, timeout }) {
   try {
-    const { data } = await axios.get(`${getBaseUrl()}/health`, { timeout: 10000 });
-    return data;
+    const res = await client.request({
+      method, url: `${baseUrl()}${path}`, data, timeout,
+      headers: { 'x-service-key': process.env.AI_SERVICE_KEY || '' },
+    });
+    return res.data;
   } catch (error) {
-    handleMlError(error, 'AI service health check failed.');
+    const detail = error.response?.data?.detail;
+    console.error('AI service error:', error.response?.status || error.code, typeof detail === 'string' ? detail : error.message);
+    // The real reason is for the log. The shop user gets a sentence he can act on.
+    if (error.response?.status === 400 && typeof detail === 'string') throw httpError(400, detail);
+    throw httpError(502, 'AI Help is not available right now. Please try again in a minute.');
   }
 }
 
-async function requestModelInfo() {
-  try {
-    const { data } = await axios.get(`${getBaseUrl()}/model-info`, { timeout: 15000 });
-    return data;
-  } catch (error) {
-    handleMlError(error, 'Could not fetch vision model info from AI service.');
-  }
-}
+const requestInfo = () => call('get', '/info', { timeout: 15000 });
+const requestCatalogSeedTemplate = () => call('get', '/catalog-seed-template', { timeout: 15000 });
+const requestAgentChat = (data) => call('post', '/agent/chat', { data, timeout: 60000 });
 
-async function requestCatalogSeedTemplate() {
-  try {
-    const { data } = await axios.get(`${getBaseUrl()}/catalog-seed-template`, { timeout: 15000 });
-    return data;
-  } catch (error) {
-    handleMlError(error, 'Could not fetch agronomy seed template from AI service.');
-  }
-}
-
-async function requestPrediction({ crop, disease, area_value = 1, area_unit = 'killa', inventory_items = [], context = null }) {
-  try {
-    const { data } = await axios.post(
-      `${getBaseUrl()}/predict`,
-      { crop, disease, area_value, area_unit, inventory_items, context },
-      { timeout: 30000 }
-    );
-    return data;
-  } catch (error) {
-    handleMlError(error, 'Python AI service is not available or could not make a prediction.');
-  }
-}
-
-async function requestImageDiagnosis({ image_base64, area_value = 1, area_unit = 'killa', inventory_items = [] }) {
-  try {
-    const { data } = await axios.post(
-      `${getBaseUrl()}/diagnose-base64`,
-      { image_base64, area_value, area_unit, inventory_items },
-      { timeout: 45000 }
-    );
-    return data;
-  } catch (error) {
-    handleMlError(error, 'Image diagnosis failed. Make sure the FastAPI AI service is running on port 8000.');
-  }
-}
-
-async function requestDosageCalculation(payload) {
-  try {
-    const { data } = await axios.post(`${getBaseUrl()}/calculate-dosage`, payload, { timeout: 15000 });
-    return data;
-  } catch (error) {
-    handleMlError(error, 'Dosage calculation failed.');
-  }
-}
-
-async function requestAgentChat(payload) {
-  try {
-    const { data } = await axios.post(`${getBaseUrl()}/agent/chat`, payload, { timeout: 60000 });
-    return data;
-  } catch (error) {
-    handleMlError(error, 'AI agent request failed. Ensure FastAPI AI service is running.');
-  }
-}
-
-module.exports = {
-  requestHealth,
-  requestModelInfo,
-  requestCatalogSeedTemplate,
-  requestPrediction,
-  requestImageDiagnosis,
-  requestDosageCalculation,
-  requestAgentChat,
-};
+module.exports = { requestInfo, requestCatalogSeedTemplate, requestAgentChat };

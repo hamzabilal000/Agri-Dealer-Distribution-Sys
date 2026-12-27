@@ -1,22 +1,24 @@
 const Company = require('../models/Company');
 const path = require('path');
 const fs = require('fs');
+const { escapeRegex } = require('../utils/text');
 
 // @desc    Get all companies
 // @route   GET /api/companies
 exports.getCompanies = async (req, res) => {
   try {
-    const { search, page = 1, limit = 50 } = req.query;
+    const { search, page = 1, limit = 500 } = req.query;
     const query = { isActive: true };
     if (req.branchId) query.branchId = req.branchId;
 
     if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { contactPerson: { $regex: search, $options: 'i' } },
-        { dealershipDetails: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { ntnNumber: { $regex: search, $options: 'i' } },
+        { name: rx },
+        { contactPerson: rx },
+        { dealershipDetails: rx },
+        { email: rx },
+        { ntnNumber: rx },
       ];
     }
 
@@ -94,7 +96,7 @@ exports.updateCompany = async (req, res) => {
 // @route   DELETE /api/companies/:id
 exports.deleteCompany = async (req, res) => {
   try {
-    const company = await Company.findByIdAndDelete(req.params.id);
+    const company = await Company.findOneAndUpdate({ _id: req.params.id, isActive: true }, { isActive: false });
     if (!company) {
       return res.status(404).json({ success: false, message: 'Company not found.' });
     }
@@ -124,7 +126,7 @@ exports.uploadFiles = async (req, res) => {
     const fileRecords = req.files.map((file) => ({
       filename: file.filename,
       originalName: file.originalname,
-      path: `/uploads/${uploadType}/${file.filename}`,
+      path: `/uploads/${path.basename(file.destination)}/${file.filename}`,
       mimetype: file.mimetype,
       size: file.size,
     }));

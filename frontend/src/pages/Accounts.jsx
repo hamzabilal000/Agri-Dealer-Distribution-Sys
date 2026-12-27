@@ -16,7 +16,7 @@ export default function Accounts() {
   const [cashBook, setCashBook] = useState([])
   const [ledger, setLedger] = useState(null)
   const [ledgerType, setLedgerType] = useState('')
-  const [cbDate, setCbDate] = useState(new Date().toISOString().split('T')[0])
+  const [cbDate, setCbDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' }))
   const [loading, setLoading] = useState(false)
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
@@ -39,13 +39,11 @@ export default function Accounts() {
 
   const openCustomerLedger = async (id) => {
     setLedgerType('customer')
-    const { data } = await api.get(`/accounts/customer-ledger/${id}`)
-    setLedger(data)
+    try { const { data } = await api.get(`/accounts/customer-ledger/${id}`); setLedger(data) } catch { toast.error('Could not open this ledger') }
   }
   const openCompanyLedger = async (id) => {
     setLedgerType('company')
-    const { data } = await api.get(`/accounts/company-ledger/${id}`)
-    setLedger(data)
+    try { const { data } = await api.get(`/accounts/company-ledger/${id}`); setLedger(data) } catch { toast.error('Could not open this ledger') }
   }
 
   const handleCollect = async () => {

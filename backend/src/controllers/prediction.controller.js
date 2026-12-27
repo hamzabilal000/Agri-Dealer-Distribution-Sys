@@ -1,14 +1,6 @@
-const {
-  requestHealth,
-  requestModelInfo,
-  requestCatalogSeedTemplate,
-  requestPrediction,
-  requestImageDiagnosis,
-  requestDosageCalculation,
-  requestAgentChat,
-} = require('../services/ml.service');
-const { findProductContext, findProductsForCropDisease, findRecommendedProduct } = require('../services/product.service');
-const { parsePredictionInput } = require('../utils/text');
+const { requestInfo, requestCatalogSeedTemplate, requestAgentChat } = require('../services/ml.service');
+const { dayStart, dayEnd } = require('../utils/dates');
+const { httpError, sendError } = require('../utils/httpError');
 const Inventory = require('../models/Inventory');
 const Customer = require('../models/Customer');
 const Company = require('../models/Company');
@@ -17,306 +9,84 @@ const Payable = require('../models/Payable');
 const Branch = require('../models/Branch');
 const StockLog = require('../models/StockLog');
 
-async function loadBranchSnapshot(req) {
-  const bf = {};
-  if (req.branchId) bf.branchId = req.branchId;
+// Only what the assistant needs. Cost prices, CNIC numbers and addresses never leave the backend.
+const INVENTORY_FIELDS = 'productName companyName packagingSize activeIngredient chemicalType targetCrops targetIssues dosePerAcreValue dosePerAcreUnit safetyNotes expiryDate salePricePerUnit quantity unit lowStockThreshold isActive';
 
-  const [inventoryItems, customers, companies, branchDoc] = await Promise.all([
-    Inventory.find({ isActive: true, ...bf }).sort({ quantity: -1 }).lean({ virtuals: true }),
-    Customer.find({ isActive: true, ...bf }).sort({ name: 1 }).lean(),
-    Company.find({ isActive: true, ...bf }).select('name phone').lean(),
-    req.branchId ? Branch.findById(req.branchId).select('name').lean() : Promise.resolve(null),
-  ]);
-
-  const now = new Date();
-  const thirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  const pktOffset = 5 * 60 * 60 * 1000;
-  const nowPKT = new Date(now.getTime() + pktOffset);
-  const todayStart = new Date(Date.UTC(nowPKT.getUTCFullYear(), nowPKT.getUTCMonth(), nowPKT.getUTCDate()) - pktOffset);
-  const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
-
-  const lowStockCount = inventoryItems.filter((i) => i.quantity <= i.lowStockThreshold).length;
-  const expiredCount = inventoryItems.filter((i) => i.expiryDate && new Date(i.expiryDate) < now).length;
-  const expiringSoonCount = inventoryItems.filter((i) => {
-    if (!i.expiryDate) return false;
-    const d = new Date(i.expiryDate);
-    return d > now && d <= thirtyDays;
-  }).length;
-  const totalStockValue = inventoryItems.reduce(
-    (sum, i) => sum + Number(i.salePricePerUnit || i.salePrice || 0) * Number(i.quantity || 0),
-    0
-  );
-
-  const [todaySalesAgg, unpaidSales, payablesAgg] = await Promise.all([
+async function loadShop(req) {
+  const bf = req.branchId ? { branchId: req.branchId } : {};
+  const [inventory, customers, branch, unpaid, today, payable] = await Promise.all([
+    Inventory.find({ isActive: true, ...bf }).select(INVENTORY_FIELDS).sort({ productName: 1 }).lean(),
+    Customer.find({ isActive: true, ...bf }).select('name phone').sort({ name: 1 }).lean(),
+    req.branchId ? Branch.findById(req.branchId).select('name').lean() : null,
     Sale.aggregate([
-      { $match: { saleDate: { $gte: todayStart, $lte: todayEnd }, ...bf } },
-      { $group: { _id: null, total: { $sum: '$totalAmount' }, count: { $sum: 1 }, cashCollected: { $sum: '$paidAmount' } } },
+      { $match: { status: { $in: ['credit', 'partial'] }, ...bf } },
+      {
+        $group: {
+          _id: { customer: '$customer', walkin: { $cond: [{ $ifNull: ['$customer', false] }, null, '$customerName'] } },
+          name: { $last: '$customerName' }, phone: { $last: '$customerPhone' },
+          outstandingBalance: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } },
+        },
+      },
+      { $match: { outstandingBalance: { $gt: 0 } } },
+      { $sort: { outstandingBalance: -1 } },
     ]),
-    Sale.find({ status: { $in: ['credit', 'partial'] }, ...bf }).sort({ saleDate: -1 }).lean(),
+    Sale.aggregate([
+      { $match: { saleDate: { $gte: dayStart(), $lte: dayEnd() }, ...bf } },
+      { $group: { _id: null, total: { $sum: '$totalAmount' }, count: { $sum: 1 } } },
+    ]),
     Payable.aggregate([
-      { $match: { status: { $in: ['pending', 'partial'] }, ...bf } },
-      { $group: { _id: '$company', companyName: { $first: '$companyName' }, totalOwed: { $sum: '$amount' }, totalPaid: { $sum: '$paidAmount' } } },
+      { $match: { status: { $ne: 'paid' }, ...bf } },
+      { $group: { _id: null, total: { $sum: { $subtract: ['$amount', '$paidAmount'] } } } },
     ]),
   ]);
 
-  const recMap = new Map();
-  for (const s of unpaidSales) {
-    const owed = Math.max(0, Number(s.totalAmount || 0) - Number(s.paidAmount || 0));
-    if (owed <= 0) continue;
-    const key = s.customer ? s.customer.toString() : `walkin_${s.customerName || 'Walk-in'}`;
-    if (!recMap.has(key)) {
-      recMap.set(key, {
-        customerId: s.customer || null,
-        name: s.customerName || 'Walk-in Customer',
-        phone: s.customerPhone || '',
-        outstandingBalance: 0,
-        saleCount: 0,
-      });
-    }
-    const entry = recMap.get(key);
-    entry.outstandingBalance += owed;
-    entry.saleCount += 1;
-  }
-
-  const owingCustomers = Array.from(recMap.values()).sort((a, b) => b.outstandingBalance - a.outstandingBalance);
-  const totalReceivable = owingCustomers.reduce((sum, c) => sum + c.outstandingBalance, 0);
-  const payablesSummaryList = payablesAgg.map((p) => ({
-    companyName: p.companyName,
-    outstanding: Math.max(0, Number(p.totalOwed || 0) - Number(p.totalPaid || 0)),
-  }));
-  const pendingPayables = payablesSummaryList.reduce((sum, p) => sum + p.outstanding, 0);
+  const names = new Map(customers.map((c) => [c._id.toString(), c]));
+  const owing = unpaid.map((u) => {
+    const customer = u._id.customer && names.get(u._id.customer.toString());
+    return { customerId: u._id.customer || null, name: customer?.name || u.name, phone: customer?.phone || u.phone || '', outstandingBalance: u.outstandingBalance };
+  });
+  const totalReceivable = owing.reduce((sum, c) => sum + c.outstandingBalance, 0);
 
   return {
-    branchName: branchDoc?.name || 'Vehari Zarai Corp',
-    inventoryItems,
+    shop_name: branch?.name ? `Vehari Zarai Corporation (${branch.name})` : 'Vehari Zarai Corporation',
+    inventory,
     customers,
-    companies,
-    dashboardStats: {
-      totalCompanies: companies.length,
-      totalProducts: inventoryItems.length,
-      totalCustomers: customers.length,
-      lowStockCount,
-      expiredCount,
-      expiringSoonCount,
-      totalStockValue,
-      pendingPayables,
+    receivables: { totalReceivable, customers: owing },
+    stats: {
+      todaySales: today[0]?.total || 0,
+      todaySalesCount: today[0]?.count || 0,
       totalReceivable,
-      receivableCustomerCount: owingCustomers.length,
-      todaySales: todaySalesAgg[0]?.total || 0,
-      todaySalesCount: todaySalesAgg[0]?.count || 0,
-      todayCashCollected: todaySalesAgg[0]?.cashCollected || 0,
-    },
-    receivables: {
-      totalReceivable,
-      customers: owingCustomers,
-    },
-    payablesSummary: {
-      totalPayable: pendingPayables,
-      summary: payablesSummaryList,
+      pendingPayables: payable[0]?.total || 0,
+      totalStockValue: inventory.reduce((sum, i) => sum + (i.salePricePerUnit || 0) * (i.quantity || 0), 0),
     },
   };
 }
 
-function extractImageBase64(req) {
-  if (req.file && req.file.buffer) {
-    return `data:${req.file.mimetype || 'image/jpeg'};base64,${req.file.buffer.toString('base64')}`;
-  }
-  return req.body?.imageBase64 || req.body?.image_base64 || null;
-}
-
-exports.getModelInfo = async (req, res, next) => {
+exports.getInfo = async (req, res) => {
   try {
     const bf = req.branchId ? { branchId: req.branchId } : {};
-    const [info, health, branchInventoryCount, agronomyReadyCount] = await Promise.all([
-      requestModelInfo(),
-      requestHealth().catch(() => ({ gemini_configured: false })),
-      Inventory.countDocuments({ isActive: true, ...bf }),
-      Inventory.countDocuments({
-        isActive: true,
-        ...bf,
-        $or: [
-          { 'targetIssues.0': { $exists: true } },
-          { activeIngredient: { $ne: '' } },
-          { chemicalType: { $ne: '' } },
-        ],
-      }),
-    ]);
-
-    res.json({
-      ...info,
-      gemini_configured: Boolean(health?.gemini_configured),
-      gemini_model: health?.gemini_model || 'gemini-2.5-flash',
-      branch_inventory_count: branchInventoryCount,
-      agronomy_ready_count: agronomyReadyCount,
-    });
-  } catch (error) {
-    next(error);
-  }
+    const [info, stockCount] = await Promise.all([requestInfo(), Inventory.countDocuments({ isActive: true, ...bf })]);
+    res.json({ success: true, smart: info.smart, crops: info.crops, stockCount });
+  } catch (error) { sendError(res, error); }
 };
 
-exports.predictProduct = async (req, res, next) => {
+exports.agentChat = async (req, res) => {
   try {
-    const normalized = parsePredictionInput(req.body);
-    const areaValue = Number(req.body.areaValue || req.body.area_value || 1);
-    const areaUnit = req.body.areaUnit || req.body.area_unit || 'killa';
+    const { message = '', imageBase64 = null, history = [], state = {}, bill = null, quick = false } = req.body;
+    const text = String(message).trim().slice(0, 2000);
+    if (!text && !imageBase64 && !bill) throw httpError(400, 'Write a message or add a photo.');
 
-    const bf = req.branchId ? { branchId: req.branchId } : {};
-    const [context, inventoryItems] = await Promise.all([
-      findProductContext(normalized).catch(() => null),
-      Inventory.find({ isActive: true, ...bf }).lean({ virtuals: true }),
-    ]);
-
-    const prediction = await requestPrediction({
-      ...normalized,
-      area_value: areaValue,
-      area_unit: areaUnit,
-      inventory_items: inventoryItems,
-      context,
+    const turns = (Array.isArray(history) ? history : []).slice(-8)
+      .map((t) => ({ role: t?.role === 'assistant' ? 'assistant' : 'user', content: String(t?.content || '').slice(0, 1500) }));
+    const shop = await loadShop(req);
+    const answer = await requestAgentChat({
+      ...shop, message: text, history: turns, image_base64: imageBase64, bill: bill ? { product: String(bill.product), quantity: Number(bill.quantity) || 0 } : null, quick: Boolean(quick), state: state && typeof state === 'object' ? state : {},
     });
-    const productName = prediction.product_name || prediction.predicted_product;
-
-    if (!productName) {
-      return res.status(502).json({ success: false, message: 'AI service did not return a product name.' });
-    }
-
-    const [product, products] = await Promise.all([
-      findRecommendedProduct({ productName, crop: normalized.crop, disease: normalized.disease }).catch(() => null),
-      findProductsForCropDisease(normalized).catch(() => []),
-    ]);
-
-    res.json({
-      success: true,
-      normalized: { crop: normalized.crop, disease: normalized.disease },
-      prediction: { product_name: productName, confidence: prediction.confidence ?? null },
-      product: product || null,
-      products: products?.length ? products : (product ? [product] : []),
-      agronomy: prediction.agronomy || null,
-      stock_matches: prediction.stock_matches || null,
-    });
-  } catch (error) {
-    next(error);
-  }
+    res.json(answer);
+  } catch (error) { sendError(res, error); }
 };
 
-exports.diagnoseCropImage = async (req, res, next) => {
-  try {
-    const imageBase64 = extractImageBase64(req);
-    if (!imageBase64) {
-      return res.status(400).json({ success: false, message: 'Please upload a crop or leaf image.' });
-    }
-
-    const areaValue = Number(req.body.areaValue || req.body.area_value || 1);
-    const areaUnit = req.body.areaUnit || req.body.area_unit || 'killa';
-
-    const bf = req.branchId ? { branchId: req.branchId } : {};
-    const inventoryItems = await Inventory.find({ isActive: true, ...bf }).lean({ virtuals: true });
-
-    const diagnosis = await requestImageDiagnosis({
-      image_base64: imageBase64,
-      area_value: areaValue,
-      area_unit: areaUnit,
-      inventory_items: inventoryItems,
-    });
-
-    res.json({
-      success: true,
-      ...diagnosis,
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.calculateDosage = async (req, res, next) => {
-  try {
-    const {
-      inventoryId,
-      productName,
-      dosePerAcreValue,
-      dosePerAcreUnit,
-      packagingSize,
-      salePricePerUnit,
-      availableQuantity,
-      inventoryUnit,
-      areaValue = 1,
-      areaUnit = 'killa',
-      waterLitersPerAcre = 100,
-    } = req.body;
-
-    let item = null;
-    if (inventoryId) {
-      item = await Inventory.findById(inventoryId).lean();
-    }
-
-    const result = await requestDosageCalculation({
-      product_name: item?.productName || productName || 'Agri Product',
-      dose_per_acre_value: Number(dosePerAcreValue || item?.dosePerAcreValue || 200),
-      dose_per_acre_unit: dosePerAcreUnit || item?.dosePerAcreUnit || 'ml',
-      packaging_size: packagingSize || item?.packagingSize || '500ml',
-      sale_price_per_unit: Number(salePricePerUnit ?? item?.salePricePerUnit ?? item?.salePrice ?? 0),
-      available_quantity: item ? Number(item.quantity) : (availableQuantity !== undefined ? Number(availableQuantity) : null),
-      inventory_unit: inventoryUnit || item?.unit || 'bottles',
-      area_value: Number(areaValue || 1),
-      area_unit: areaUnit || 'killa',
-      water_liters_per_acre: Number(waterLitersPerAcre || 100),
-    });
-
-    res.json(result);
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.agentChat = async (req, res, next) => {
-  try {
-    const message = String(req.body.message || '').trim();
-    const imageBase64 = extractImageBase64(req);
-
-    if (!message && !imageBase64) {
-      return res.status(400).json({ success: false, message: 'Message or crop image is required.' });
-    }
-
-    let history = [];
-    if (Array.isArray(req.body.history)) {
-      history = req.body.history;
-    } else if (typeof req.body.history === 'string' && req.body.history.trim()) {
-      try {
-        history = JSON.parse(req.body.history);
-      } catch {
-        history = [];
-      }
-    }
-
-    const areaValue = Number(req.body.areaValue || req.body.area_value || 1);
-    const areaUnit = req.body.areaUnit || req.body.area_unit || 'killa';
-    const geminiApiKey = req.body.geminiApiKey || req.headers['x-gemini-api-key'] || null;
-
-    const snapshot = await loadBranchSnapshot(req);
-
-    const agentResponse = await requestAgentChat({
-      message,
-      history,
-      image_base64: imageBase64,
-      area_value: areaValue,
-      area_unit: areaUnit,
-      branch_name: snapshot.branchName,
-      user_name: req.user?.fullName || req.user?.username || 'Shop Owner',
-      inventory_items: snapshot.inventoryItems,
-      customers: snapshot.customers,
-      companies: snapshot.companies,
-      dashboard_stats: snapshot.dashboardStats,
-      receivables: snapshot.receivables,
-      payables_summary: snapshot.payablesSummary,
-      gemini_api_key: geminiApiKey,
-    });
-
-    res.json(agentResponse);
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.seedAgronomyStock = async (req, res, next) => {
+exports.seedAgronomyStock = async (req, res) => {
   try {
     const { products = [] } = await requestCatalogSeedTemplate();
     const bf = req.branchId ? { branchId: req.branchId } : {};
@@ -407,6 +177,6 @@ exports.seedAgronomyStock = async (req, res, next) => {
           : 'All sample agronomy products are already present in this branch.',
     });
   } catch (error) {
-    next(error);
+    sendError(res, error);
   }
 };

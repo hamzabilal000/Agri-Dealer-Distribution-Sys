@@ -1,11 +1,14 @@
 const Customer = require('../models/Customer');
+const { refreshCustomer } = require('../services/customer.service');
+const { httpError, sendError } = require('../utils/httpError');
+const { escapeRegex } = require('../utils/text');
 
 exports.getCustomers = async (req, res) => {
   try {
     const { search, type, hasBalance } = req.query;
     const q = { isActive: true };
     if (req.branchId) q.branchId = req.branchId;
-    if (search) q.$or = [{ name: { $regex: search, $options: 'i' } }, { phone: { $regex: search, $options: 'i' } }];
+    if (search) q.$or = [{ name: { $regex: escapeRegex(search), $options: 'i' } }, { phone: { $regex: escapeRegex(search), $options: 'i' } }];
     if (type) q.type = type;
     if (hasBalance === 'true') q.outstandingBalance = { $gt: 0 };
     const customers = await Customer.find(q).sort({ name: 1 }).lean();
@@ -33,14 +36,16 @@ exports.getCustomer = async (req, res) => {
 exports.createCustomer = async (req, res) => {
   try {
     if (req.branchId) req.body.branchId = req.branchId;
-    const c = await Customer.create(req.body);
+    const { outstandingBalance, totalPurchases, ...fields } = req.body; // worked out from bills only
+    const c = await Customer.create(fields);
     res.status(201).json({ success: true, message: 'Customer added.', customer: c });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }
 };
 
 exports.updateCustomer = async (req, res) => {
   try {
-    const c = await Customer.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const { outstandingBalance, totalPurchases, branchId, ...fields } = req.body; // worked out from bills only
+    const c = await Customer.findByIdAndUpdate(req.params.id, fields, { new: true, runValidators: true });
     if (!c) return res.status(404).json({ success: false, message: 'Not found' });
     res.json({ success: true, message: 'Updated.', customer: c });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }
@@ -48,7 +53,11 @@ exports.updateCustomer = async (req, res) => {
 
 exports.deleteCustomer = async (req, res) => {
   try {
-    await Customer.findByIdAndDelete(req.params.id);
+    const customer = await Customer.findOne({ _id: req.params.id, isActive: true });
+    if (!customer) throw httpError(404, 'Not found');
+    const owed = await refreshCustomer(customer._id);
+    if (owed > 0) throw httpError(400, `${customer.name} still owes ₨${owed.toLocaleString()}. Collect it before deleting.`);
+    await Customer.updateOne({ _id: customer._id }, { isActive: false });
     res.json({ success: true, message: 'Deleted.' });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  } catch (e) { sendError(res, e); }
 };

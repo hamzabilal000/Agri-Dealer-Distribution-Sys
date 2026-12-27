@@ -1,7 +1,9 @@
 const Sale = require('../models/Sale');
 const Inventory = require('../models/Inventory');
 const Purchase = require('../models/Purchase');
-const Customer = require('../models/Customer');
+const mongoose = require('mongoose');
+const { dayRange, pktDay } = require('../utils/dates');
+const { withStockFlags } = require('../services/stock.service');
 
 // ── SALES REPORTS ──
 exports.getSalesReport = async (req, res) => {
@@ -9,8 +11,9 @@ exports.getSalesReport = async (req, res) => {
     const { startDate, endDate, period, product, customer, company } = req.query;
     const match = {};
     if (req.branchId) match.branchId = req.branchId;
-    if (startDate || endDate) { match.saleDate = {}; if (startDate) match.saleDate.$gte = new Date(startDate); if (endDate) match.saleDate.$lte = new Date(endDate); }
-    if (customer) match.customer = require('mongoose').Types.ObjectId(customer);
+    const range = dayRange(startDate, endDate);
+    if (range) match.saleDate = range;
+    if (customer) match.customer = new mongoose.Types.ObjectId(customer);
 
     const sales = await Sale.find(match).sort({ saleDate: -1 }).lean({ virtuals: true });
     const totalSales = sales.reduce((s, sale) => s + sale.totalAmount, 0);
@@ -20,7 +23,7 @@ exports.getSalesReport = async (req, res) => {
     // Daily summary
     const dailyMap = {};
     for (const s of sales) {
-      const day = new Date(s.saleDate).toISOString().split('T')[0];
+      const day = pktDay(s.saleDate);
       if (!dailyMap[day]) dailyMap[day] = { date: day, count: 0, total: 0, paid: 0 };
       dailyMap[day].count++; dailyMap[day].total += s.totalAmount; dailyMap[day].paid += s.paidAmount;
     }
@@ -56,7 +59,7 @@ exports.getInventoryReport = async (req, res) => {
   try {
     const invQ = { isActive: true };
     if (req.branchId) invQ.branchId = req.branchId;
-    const items = await Inventory.find(invQ).lean({ virtuals: true });
+    const items = (await Inventory.find(invQ).lean()).map(withStockFlags);
     const now = new Date();
     const lowStock = items.filter(i => i.quantity <= i.lowStockThreshold);
     const expired = items.filter(i => i.expiryDate && new Date(i.expiryDate) < now);
@@ -91,17 +94,18 @@ exports.getFinancialReport = async (req, res) => {
     const { startDate, endDate } = req.query;
     const saleMatch = {}; const purchaseMatch = {};
     if (req.branchId) { saleMatch.branchId = req.branchId; purchaseMatch.branchId = req.branchId; }
-    if (startDate || endDate) {
-      saleMatch.saleDate = {}; purchaseMatch.purchaseDate = {};
-      if (startDate) { saleMatch.saleDate.$gte = new Date(startDate); purchaseMatch.purchaseDate.$gte = new Date(startDate); }
-      if (endDate) { saleMatch.saleDate.$lte = new Date(endDate); purchaseMatch.purchaseDate.$lte = new Date(endDate); }
-    }
+    const range = dayRange(startDate, endDate);
+    if (range) { saleMatch.saleDate = range; purchaseMatch.purchaseDate = range; }
 
     const sales = await Sale.find(saleMatch).lean();
     const purchases = await Purchase.find(purchaseMatch).lean();
 
     const totalRevenue = sales.reduce((s, sale) => s + sale.totalAmount, 0);
-    const totalCOGS = sales.reduce((s, sale) => { for (const it of sale.items) { const inv = it; s += (it.quantity - (it.returnedQuantity || 0)) * (it.salePricePerUnit * 0.7); } return s; }, 0);
+    // Real cost: the cost saved on the bill, or today's purchase price for bills made before it was saved
+    const costs = new Map((await Inventory.find({ _id: { $in: sales.flatMap((x) => x.items.map((it) => it.inventory)) } }).select('purchasePricePerUnit').lean())
+      .map((i) => [i._id.toString(), i.purchasePricePerUnit || 0]));
+    const totalCOGS = sales.reduce((sum, sale) => sum + sale.items.reduce((s, it) =>
+      s + (it.quantity - (it.returnedQuantity || 0)) * (it.costPricePerUnit ?? costs.get(it.inventory.toString()) ?? 0), 0), 0);
     const totalPurchases = purchases.reduce((s, p) => s + (p.totalAmount - (p.discountAmount || 0)), 0);
     const grossProfit = totalRevenue - totalCOGS;
 

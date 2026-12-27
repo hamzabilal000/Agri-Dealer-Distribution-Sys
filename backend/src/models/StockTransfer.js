@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { nextNumber } = require('../utils/numbering');
 
 const transferItemSchema = new mongoose.Schema({
   inventory: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory', required: true },
@@ -23,12 +24,10 @@ const stockTransferSchema = new mongoose.Schema(
   { timestamps: true, collection: 'stock_transfers' }
 );
 
-stockTransferSchema.pre('save', async function (next) {
+stockTransferSchema.pre('save', async function () {
   if (!this.transferNumber) {
-    const count = await mongoose.model('StockTransfer').countDocuments();
-    this.transferNumber = `TRF-${String(count + 1).padStart(5, '0')}`;
+    this.transferNumber = await nextNumber({ model: 'StockTransfer', field: 'transferNumber', prefix: 'TRF' });
   }
-  next();
 });
 
 module.exports = mongoose.model('StockTransfer', stockTransferSchema);

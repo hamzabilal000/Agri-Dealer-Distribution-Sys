@@ -1,8 +1,13 @@
 const Purchase = require('../models/Purchase');
 const Inventory = require('../models/Inventory');
 const Payable = require('../models/Payable');
-const StockLog = require('../models/StockLog');
 const Company = require('../models/Company');
+const { postCash } = require('../services/cashbook.service');
+const { moveStockAll } = require('../services/stock.service');
+const { httpError, sendError } = require('../utils/httpError');
+const { escapeRegex } = require('../utils/text');
+
+const round = (n) => Math.round(n * 100) / 100;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // @desc   Create a new purchase
@@ -38,7 +43,8 @@ exports.createPurchase = async (req, res) => {
       }
       const qty = Number(item.quantity);
       const price = Number(item.purchasePrice);
-      const lineTotal = qty * price;
+      if (!(qty > 0) || !(price >= 0)) throw httpError(400, `Enter a valid quantity and price for ${inv.productName}.`);
+      const lineTotal = round(qty * price);
       totalAmount += lineTotal;
       enrichedItems.push({
         inventory: inv._id,
@@ -52,7 +58,8 @@ exports.createPurchase = async (req, res) => {
     }
 
     const discount = Number(discountAmount) || 0;
-    const netTotal = totalAmount - discount;
+    if (discount < 0 || discount > totalAmount) throw httpError(400, 'Discount cannot be more than the bill.');
+    const netTotal = round(totalAmount - discount);
     const paidAmount = paymentMode === 'credit' ? 0 : netTotal;
 
     // Build purchase record
@@ -90,29 +97,16 @@ exports.createPurchase = async (req, res) => {
       await purchase.save();
     }
 
-    // Update stock (increase quantity for each item)
-    for (const item of enrichedItems) {
-      const inv = await Inventory.findById(item.inventory);
-      const prev = inv.quantity;
-      inv.quantity += item.quantity;
-      await inv.save();
-      await StockLog.create({
-        inventory: inv._id,
-        productName: inv.productName,
-        company: company,
-        companyName: companyDoc.name,
-        type: 'IN',
-        quantity: item.quantity,
-        previousQuantity: prev,
-        newQuantity: inv.quantity,
-        reason: `Purchase ${purchase.purchaseNumber}`,
-        branchId: req.branchId || null,
-      });
+    await moveStockAll(enrichedItems.map((item) => ({
+      inventoryId: item.inventory, change: item.quantity, reason: `Purchase ${purchase.purchaseNumber}`, branchId: req.branchId, user: req.user?.username,
+    })));
+    if (paymentMode === 'cash') {
+      await postCash({ type: 'purchase', description: `Purchase ${purchase.purchaseNumber} - ${companyDoc.name}`, amount: -netTotal, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
     }
 
     res.status(201).json({ success: true, message: 'Purchase created successfully.', purchase });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -122,12 +116,12 @@ exports.createPurchase = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 exports.getPurchases = async (req, res) => {
   try {
-    const { company, status, search, page = 1, limit = 20 } = req.query;
+    const { company, status, search, page = 1, limit = 500 } = req.query;
     const filter = {};
     if (req.branchId) filter.branchId = req.branchId;
     if (company) filter.company = company;
     if (status) filter.status = status;
-    if (search) filter.purchaseNumber = { $regex: search, $options: 'i' };
+    if (search) filter.$or = [{ purchaseNumber: { $regex: escapeRegex(search), $options: 'i' } }, { companyName: { $regex: escapeRegex(search), $options: 'i' } }];
 
     const total = await Purchase.countDocuments(filter);
     const purchases = await Purchase.find(filter)
@@ -138,7 +132,7 @@ exports.getPurchases = async (req, res) => {
 
     res.json({ success: true, purchases, total, page: Number(page) });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -152,7 +146,7 @@ exports.getPurchase = async (req, res) => {
     if (!purchase) return res.status(404).json({ success: false, message: 'Purchase not found.' });
     res.json({ success: true, purchase });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -162,37 +156,35 @@ exports.getPurchase = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 exports.recordPayment = async (req, res) => {
   try {
-    const { amount, mode, reference, notes } = req.body;
-    if (!amount || Number(amount) <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid payment amount is required.' });
-    }
-
+    const { amount, mode = 'cash', reference, notes } = req.body;
+    if (!(Number(amount) > 0)) throw httpError(400, 'Valid payment amount is required.');
     const purchase = await Purchase.findById(req.params.id);
-    if (!purchase) return res.status(404).json({ success: false, message: 'Purchase not found.' });
+    if (!purchase) throw httpError(404, 'Purchase not found.');
 
-    const remaining = purchase.totalAmount - purchase.discountAmount - purchase.paidAmount;
-    const payAmt = Math.min(Number(amount), remaining);
+    const remaining = round(purchase.remainingAmount);
+    if (remaining <= 0) throw httpError(400, 'This purchase is already paid.');
+    if (Number(amount) > remaining) throw httpError(400, `Only ₨${remaining.toLocaleString()} is due on this purchase.`);
+    const payAmt = round(Number(amount));
 
-    purchase.paidAmount += payAmt;
-    purchase.payments.push({ amount: payAmt, mode: mode || 'cash', reference: reference || '', date: new Date(), notes: notes || '' });
+    purchase.paidAmount = round(purchase.paidAmount + payAmt);
+    purchase.payments.push({ amount: payAmt, mode, reference: reference || '', date: new Date(), notes: notes || '' });
+    purchase.status = purchase.remainingAmount <= 0 ? 'paid' : 'partial';
+    await purchase.save();
 
-    const newRemaining = purchase.totalAmount - purchase.discountAmount - purchase.paidAmount;
-    purchase.status = newRemaining <= 0 ? 'paid' : 'partial';
-
-    // Reduce the linked payable
     if (purchase.payable) {
       const payable = await Payable.findById(purchase.payable);
       if (payable) {
-        payable.paidAmount = Math.min(payable.amount, payable.paidAmount + payAmt);
+        payable.paidAmount = Math.min(payable.amount, round(payable.paidAmount + payAmt));
         payable.status = payable.paidAmount >= payable.amount ? 'paid' : 'partial';
         await payable.save();
       }
     }
-
-    await purchase.save();
+    if (mode === 'cash') {
+      await postCash({ type: 'payment', description: `Payment to ${purchase.companyName} for ${purchase.purchaseNumber}`, amount: -payAmt, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+    }
     res.json({ success: true, message: 'Payment recorded.', purchase });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -211,79 +203,52 @@ exports.createReturn = async (req, res) => {
     const purchase = await Purchase.findById(req.params.id);
     if (!purchase) return res.status(404).json({ success: false, message: 'Purchase not found.' });
 
+    const share = purchase.totalAmount > 0 ? (purchase.totalAmount - purchase.discountAmount) / purchase.totalAmount : 1;
     const returnItems = [];
     let totalReturnAmount = 0;
-
     for (const ri of items) {
-      const purchaseItem = purchase.items.find(
-        (pi) => pi.inventory.toString() === ri.inventory
-      );
-      if (!purchaseItem) {
-        return res.status(400).json({ success: false, message: `Item not found in purchase: ${ri.inventory}` });
-      }
-      const maxReturnable = purchaseItem.quantity - purchaseItem.returnedQuantity;
-      const retQty = Math.min(Number(ri.quantity), maxReturnable);
-      if (retQty <= 0) {
-        return res.status(400).json({ success: false, message: `No returnable quantity for ${purchaseItem.productName}` });
-      }
-      const lineReturn = retQty * purchaseItem.purchasePrice;
-      totalReturnAmount += lineReturn;
+      const purchaseItem = purchase.items.find((pi) => pi.inventory.toString() === String(ri.inventory));
+      if (!purchaseItem) throw httpError(400, 'Item is not in this purchase.');
+      const qty = Number(ri.quantity);
+      const max = purchaseItem.quantity - purchaseItem.returnedQuantity;
+      if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${purchaseItem.productName}.`);
+      const totalPrice = round(qty * purchaseItem.purchasePrice * share);
+      totalReturnAmount += totalPrice;
+      purchaseItem.returnedQuantity += qty;
+      returnItems.push({ inventory: purchaseItem.inventory, productName: purchaseItem.productName, quantity: qty, purchasePrice: purchaseItem.purchasePrice, totalPrice });
+    }
+    totalReturnAmount = round(totalReturnAmount);
+    const returnNumber = `${purchase.purchaseNumber}-R${String(purchase.returns.length + 1).padStart(2, '0')}`;
 
-      purchaseItem.returnedQuantity += retQty;
-      returnItems.push({
-        inventory: purchaseItem.inventory,
-        productName: purchaseItem.productName,
-        quantity: retQty,
-        purchasePrice: purchaseItem.purchasePrice,
-        totalPrice: lineReturn,
-      });
+    // Fails here, before anything is saved, when the goods are no longer in stock
+    await moveStockAll(returnItems.map((r) => ({ inventoryId: r.inventory, change: -r.quantity, reason: `Return ${returnNumber}`, branchId: req.branchId, user: req.user?.username })));
 
-      // Reduce stock
-      const inv = await Inventory.findById(purchaseItem.inventory);
-      if (inv) {
-        const prev = inv.quantity;
-        inv.quantity = Math.max(0, inv.quantity - retQty);
-        await inv.save();
-        await StockLog.create({
-          inventory: inv._id,
-          productName: inv.productName,
-          company: purchase.company,
-          companyName: purchase.companyName,
-          type: 'OUT',
-          quantity: retQty,
-          previousQuantity: prev,
-          newQuantity: inv.quantity,
-          reason: `Return against ${purchase.purchaseNumber}`,
-        });
+    purchase.returns.push({ returnNumber, items: returnItems, totalReturnAmount, reason: reason || '', adjustedFromPayable: !!purchase.payable, returnedAt: new Date() });
+    const net = round(purchase.totalAmount - purchase.discountAmount - purchase.returns.reduce((s, r) => s + r.totalReturnAmount, 0));
+    const refund = round(Math.max(0, purchase.paidAmount - net));
+    if (refund > 0) {
+      const mode = purchase.paymentMode === 'bank_transfer' ? 'bank_transfer' : 'cash';
+      purchase.paidAmount = round(purchase.paidAmount - refund);
+      purchase.payments.push({ amount: -refund, mode, date: new Date(), notes: `Refund ${returnNumber}` });
+      if (mode === 'cash') {
+        await postCash({ type: 'adjustment', description: `Refund from ${purchase.companyName} for ${returnNumber}`, amount: refund, reference: returnNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
       }
     }
+    purchase.status = net <= 0 ? 'returned' : purchase.paidAmount >= net ? 'paid' : purchase.paidAmount > 0 ? 'partial' : 'pending';
 
-    const returnCount = purchase.returns.length + 1;
-    const returnNumber = `${purchase.purchaseNumber}-R${String(returnCount).padStart(2, '0')}`;
-
-    purchase.returns.push({
-      returnNumber,
-      items: returnItems,
-      totalReturnAmount,
-      reason: reason || '',
-      adjustedFromPayable: !!purchase.payable,
-      returnedAt: new Date(),
-    });
-
-    // Adjust linked payable if purchase was credit
     if (purchase.payable) {
       const payable = await Payable.findById(purchase.payable);
       if (payable) {
-        payable.amount = Math.max(0, payable.amount - totalReturnAmount);
+        payable.amount = Math.max(0, net);
+        payable.paidAmount = Math.min(payable.paidAmount, payable.amount);
         payable.status = payable.paidAmount >= payable.amount ? 'paid' : payable.paidAmount > 0 ? 'partial' : 'pending';
         await payable.save();
       }
     }
-
     await purchase.save();
     res.json({ success: true, message: `Return ${returnNumber} recorded.`, purchase });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -317,6 +282,6 @@ exports.getPayableSummary = async (req, res) => {
     ]);
     res.json({ success: true, summary });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };

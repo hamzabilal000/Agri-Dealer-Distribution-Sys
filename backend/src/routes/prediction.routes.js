@@ -1,34 +1,21 @@
 const router = require('express').Router();
-const multer = require('multer');
+const rateLimit = require('express-rate-limit');
 const { protect } = require('../middleware/auth.middleware');
-const {
-  getModelInfo,
-  predictProduct,
-  diagnoseCropImage,
-  calculateDosage,
-  agentChat,
-  seedAgronomyStock,
-} = require('../controllers/prediction.controller');
+const c = require('../controllers/prediction.controller');
 
-const aiImageUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype && file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files (JPG, PNG, WEBP) are allowed for crop diagnosis.'), false);
-    }
-  },
+// Every message can cost Gemini quota, so one user cannot send more than 20 in a minute
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => req.user._id.toString(),
+  message: { success: false, message: 'Too many messages. Please wait one minute.' },
+  standardHeaders: true,
+  legacyHeaders: false,
 });
 
 router.use(protect);
-
-router.get('/model-info', getModelInfo);
-router.post('/', predictProduct);
-router.post('/diagnose', aiImageUpload.single('image'), diagnoseCropImage);
-router.post('/dosage', calculateDosage);
-router.post('/agent-chat', aiImageUpload.single('image'), agentChat);
-router.post('/seed-agronomy-stock', seedAgronomyStock);
+router.get('/info', c.getInfo);
+router.post('/agent-chat', chatLimiter, c.agentChat);
+router.post('/seed-agronomy-stock', c.seedAgronomyStock);
 
 module.exports = router;

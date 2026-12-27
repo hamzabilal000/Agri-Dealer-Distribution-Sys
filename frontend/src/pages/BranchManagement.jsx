@@ -40,6 +40,14 @@ export default function BranchManagement() {
   }, [])
   useEffect(() => { fetchAll() }, [fetchAll])
 
+  // Only products of the "From" branch can be sent
+  const chooseSource = async (sourceBranch) => {
+    setTfForm({ ...tfForm, sourceBranch }); setTfItems([{ inventory: '', quantity: '' }]); setInventory([])
+    if (!sourceBranch) return
+    try { const { data } = await api.get('/inventory', { headers: { 'x-branch-id': sourceBranch } }); setInventory(data.inventory || []) }
+    catch { toast.error('Could not load products of this branch') }
+  }
+
   // ── Branch CRUD ──
   const handleSubmit = async (e) => {
     e.preventDefault(); if (!form.name || !form.code) return toast.error('Name and code required')
@@ -87,8 +95,8 @@ export default function BranchManagement() {
       toast.success('Transfer initiated!'); setShowTransfer(false); setTfItems([{ inventory: '', quantity: '' }]); fetchAll()
     } catch (err) { toast.error(err.response?.data?.message || 'Error') }
   }
-  const receiveTransfer = async (id) => { await api.put(`/branches/transfers/${id}/receive`); toast.success('Received!'); fetchAll() }
-  const cancelTransfer = async (id) => { await api.put(`/branches/transfers/${id}/cancel`); toast.success('Cancelled'); fetchAll() }
+  const receiveTransfer = async (id) => { try { await api.put(`/branches/transfers/${id}/receive`); toast.success('Received!') } catch (err) { toast.error(err.response?.data?.message || 'Error') } fetchAll() }
+  const cancelTransfer = async (id) => { try { await api.put(`/branches/transfers/${id}/cancel`); toast.success('Cancelled') } catch (err) { toast.error(err.response?.data?.message || 'Error') } fetchAll() }
 
   // ── Exchange Rate ──
   const handleRate = async (e) => {
@@ -199,7 +207,7 @@ export default function BranchManagement() {
         <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">📦 Stock Transfer</h2><button onClick={() => setShowTransfer(false)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div>
         <form onSubmit={handleTransfer} className="p-6 space-y-4">
           <div className="grid grid-cols-2 gap-4">
-            <div><label className="block text-xs font-semibold mb-1.5">From Branch *</label><select value={tfForm.sourceBranch} onChange={e => setTfForm({...tfForm, sourceBranch: e.target.value})} className={inp} required><option value="">Select</option>{branches.map(b => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
+            <div><label className="block text-xs font-semibold mb-1.5">From Branch *</label><select value={tfForm.sourceBranch} onChange={e => chooseSource(e.target.value)} className={inp} required><option value="">Select</option>{branches.map(b => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
             <div><label className="block text-xs font-semibold mb-1.5">To Branch *</label><select value={tfForm.destinationBranch} onChange={e => setTfForm({...tfForm, destinationBranch: e.target.value})} className={inp} required><option value="">Select</option>{branches.filter(b => b._id !== tfForm.sourceBranch).map(b => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
           </div>
           <div><div className="flex items-center justify-between mb-2"><p className="text-xs font-bold text-gv-primary uppercase">Products</p><button type="button" onClick={() => setTfItems([...tfItems, { inventory: '', quantity: '' }])} className="text-xs font-semibold text-gv-accent hover:underline">+ Add</button></div>

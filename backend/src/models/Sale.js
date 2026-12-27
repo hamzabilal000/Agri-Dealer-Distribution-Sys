@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { nextNumber } = require('../utils/numbering');
 
 const saleItemSchema = new mongoose.Schema({
   inventory: { type: mongoose.Schema.Types.ObjectId, ref: 'Inventory', required: true },
@@ -8,6 +9,7 @@ const saleItemSchema = new mongoose.Schema({
   unit: { type: String, default: 'pcs' },
   salePricePerUnit: { type: Number, required: true, min: 0 },
   discountPerUnit: { type: Number, default: 0, min: 0 },
+  costPricePerUnit: { type: Number, default: null }, // cost on the day of sale, for real profit
   lineTotal: { type: Number, required: true, min: 0 },
   returnedQuantity: { type: Number, default: 0, min: 0 },
 }, { _id: true });
@@ -54,12 +56,10 @@ saleSchema.virtual('remainingAmount').get(function () {
 saleSchema.set('toJSON', { virtuals: true });
 saleSchema.set('toObject', { virtuals: true });
 
-saleSchema.pre('save', async function (next) {
+saleSchema.pre('save', async function () {
   if (!this.invoiceNumber) {
-    const count = await mongoose.model('Sale').countDocuments();
-    this.invoiceNumber = `INV-${String(count + 1).padStart(5, '0')}`;
+    this.invoiceNumber = await nextNumber({ model: 'Sale', field: 'invoiceNumber', prefix: 'INV' });
   }
-  next();
 });
 
 module.exports = mongoose.model('Sale', saleSchema);

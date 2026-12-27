@@ -1,0 +1,256 @@
+"""python -m pytest tests      (no internet and no Gemini key needed)"""
+import base64
+import io
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import agent  # noqa: E402
+import photo  # noqa: E402
+from agronomy_kb import DEFAULT_AGRONOMY_CATALOG, GROUPS, chemicals, find_medicines, problem_group  # noqa: E402
+from language import detect_language, find_crop, find_problem, read_area  # noqa: E402
+from photo import PhotoCheck  # noqa: E402
+from shop import Shop  # noqa: E402
+from texts import LABELS, T  # noqa: E402
+from vision import vision_classifier  # noqa: E402
+
+CATALOG = [dict(p, _id=f"p{i}", isActive=True) for i, p in enumerate(DEFAULT_AGRONOMY_CATALOG)]
+CUSTOMERS = [{"_id": "c1", "name": "Muhammad Ali Khan", "phone": "03001234567"}, {"_id": "c2", "name": "Ali", "phone": ""}, {"_id": "c3", "name": "Haji Bashir", "phone": ""}]
+OWED = {"totalReceivable": 5900, "customers": [{"customerId": "c1", "name": "Muhammad Ali Khan", "outstandingBalance": 5000}, {"customerId": "c2", "name": "Ali", "outstandingBalance": 900}]}
+
+
+@pytest.fixture(autouse=True)
+def basic_mode(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    if not vision_classifier.is_loaded:
+        vision_classifier.load()
+
+
+def ask(message, state=None, image=None, inventory=CATALOG, history=()):
+    return agent.run_turn(message, Shop(name="Test", inventory=inventory, customers=CUSTOMERS, receivables=OWED, state=dict(state or {})), list(history), image)
+
+
+def picture(color=(60, 140, 50)):
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 300), color).save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def item(name, active, **extra):
+    return {"_id": name, "productName": name, "activeIngredient": active, "quantity": 20, "unit": "bottles", "packagingSize": "500ml", "salePricePerUnit": 1000, "isActive": True, **extra}
+
+
+# ── Language ──
+@pytest.mark.parametrize("text, crop, problem, area", [
+    ("kpas pe sfed mkhi 5 kila", "Cotton", "Whitefly", (5, "killa")),
+    ("kapaas pr sufaid makkhi lag gai ha", "Cotton", "Whitefly", None),
+    ("کپاس پر سفید مکھی ہے 3 ایکڑ", "Cotton", "Whitefly", (3, "acre")),
+    ("گندم میں پيلی كنگی آ گئی", "Wheat", "Yellow Rust", None),  # Arabic keyboard letters
+    ("makai mn sundi hai do killa", "Maize", "Bollworm", (2, "killa")),
+    ("کپاس ۲۵ کنال", "Cotton", None, (25, "kanal")),
+    ("aaloo pichheta jhulsa dhai killay", "Potato", "Late Blight", (2.5, "killa")),
+    ("kaam kitna hai", None, None, None),
+])
+def test_broken_spelling(text, crop, problem, area):
+    assert (find_crop(text), find_problem(text), read_area(text)) == (crop, problem, area)
+
+
+def test_reply_language():
+    assert detect_language("کپاس پر کیڑا ہے") == "ur"
+    assert detect_language("kapas ko kya hua hai") == "roman"
+    assert detect_language("which medicine is best for cotton") == "en"
+    assert detect_language("5", previous="ur") == "ur"
+
+
+def test_every_sentence_exists_in_three_languages():
+    for table in (T, LABELS):
+        assert all(set(v) == {"en", "roman", "ur"} for v in table.values())
+    assert all(set(g[k]) == {"en", "roman", "ur"} for g in GROUPS.values() for k in ("what", "how"))
+
+
+# ── Safe medicine ──
+def test_expired_medicine_is_never_recommended():
+    old = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    assert find_medicines("Cotton", "Whitefly", [item("Polo", "Diafenthiuron 500 SC", expiryDate=old)], 1, "killa") == []
+
+
+def test_insect_medicine_is_not_given_for_a_fungus():
+    confidor = [i for i in CATALOG if i["productName"].startswith("Confidor")]
+    for crop, problem in (("Wheat", "Leaf Blight"), ("Rice", "Leaf Blast"), ("Chili", "Leaf Spot")):
+        assert find_medicines(crop, problem, confidor, 1, "killa") == []
+
+
+def test_right_medicine_wins_even_with_less_stock():
+    rows = [item("Copper", "Copper Oxychloride 50% WP", quantity=500), item("Nativo", "Tebuconazole 50% + Trifloxystrobin 25% WG", quantity=1, packagingSize="65g")]
+    assert [m["name"] for m in find_medicines("Wheat", "Yellow Rust", rows, 10, "acre")] == ["Nativo"]
+
+
+def test_dose_belongs_to_the_product_itself():
+    same = find_medicines("Maize", "Fall Armyworm", [item("Proclaim", "Emamectin Benzoate 1.9% EC", packagingSize="400ml")], 1, "killa")[0]
+    assert same["dose"]["total"] == "200 ml"
+    other_strength = find_medicines("Maize", "Fall Armyworm", [item("Strong", "Emamectin Benzoate 5% SG")], 1, "killa")[0]
+    assert other_strength["dose"] is None  # not guessed
+    solid = find_medicines("Cotton", "Whitefly", [item("Ulala", "Flonicamid 50% WG", packagingSize="500ml")], 1, "killa")[0]
+    assert solid["dose"]["packs"] is None  # grams cannot be counted in ml bottles
+
+
+def test_every_model_class_has_a_group():
+    unknown = {p["raw_label"] for p in vision_classifier.parsed_labels.values() if problem_group(p["condition"]) == "unknown"}
+    assert unknown == {"Wheat___Wheat_Disease"}
+    assert chemicals("Lambda-Cyhalothrin 2.5% EC") == {"lambda", "cyhalothrin"}
+
+
+# ── Basic mode ──
+def test_never_invents_crop_or_problem():
+    for text in ("gandum ki fasal mein masla hai", "meri fasal kharab ho rahi hai", "safed makhi ka ilaj"):
+        answer = ask(text)
+        assert answer["cards"] == [] and answer["chips"], text
+
+
+def test_answers_stay_on_the_asked_crop():
+    card = ask("bhindi par safed makhi 2 killa")["cards"][0]
+    assert card["crop"] == "Bhindi" and card["notes"]
+
+
+def test_follow_up_keeps_the_topic():
+    state = ask("kapas mein masla hai")["state"]
+    state = ask("safed makhi", state)["state"]
+    card = ask("10 acre", state)["cards"][0]
+    assert card["medicine"]["name"] == "Polo 500 SC" and card["medicine"]["dose"]["packs"] == 4
+
+
+@pytest.mark.parametrize("text, lines, customer, mode", [
+    ("Confidor 20% SL ki 5 botal bech do", [("Confidor 20% SL", 5)], None, "cash"),
+    ("5 confidor aur 3 polo ka bill bana do Ali ke naam udhar", [("Confidor 20% SL", 5), ("Polo 500 SC", 3)], "c2", "credit"),
+    ("Nativo 75% WG 3 packets sale karo", [("Nativo 75% WG", 3)], None, "cash"),
+    ("coragen 1 bottle, karate 2 bottle ka bill", [("Coragen 20% SC", 1), ("Karate 2.5% EC", 2)], None, "cash"),
+    ("کنفیڈور 5 بوتل بیچ دو", [("Confidor 20% SL", 5)], None, "cash"),
+])
+def test_bills(text, lines, customer, mode):
+    action = ask(text)["actions"][0]
+    assert [(x["name"], x["quantity"]) for x in action["lines"]] == lines
+    assert action["payload"]["customer"] == customer and action["payload"]["paymentMode"] == mode
+
+
+def test_bill_asks_for_what_is_missing():
+    answer = ask("polo bech do")
+    assert answer["actions"] == [] and answer["state"]["waiting"] == "quantity"
+    assert ask("4", answer["state"])["actions"][0]["lines"][0]["quantity"] == 4
+    answer = ask("polo 2 udhar")
+    assert answer["actions"] == []
+    assert ask("Haji Bashir", answer["state"])["actions"][0]["payload"]["customer"] == "c3"
+
+
+def test_price_stock_and_payments():
+    assert ask("Polo 500 SC price 2800 kar do")["actions"][0]["payload"] == {"salePricePerUnit": 2800}
+    assert ask("Tilt 25% EC add stock 40")["actions"][0]["payload"]["quantity"] == 40
+    assert ask("Polo 500 SC ka rate kya hai")["actions"] == []
+    assert ask("ali ne 500 diye")["actions"][0]["payload"]["customerId"] == "c2"
+    assert ask("علی نے پانچ سو دیے")["actions"][0]["payload"]["amount"] == 500
+    assert ask("ali se 5000 wasool")["actions"] == []  # owes only 900
+
+
+# ── Photos ──
+def test_photo_needs_the_crop_first_without_gemini():
+    answer = ask("", image=picture())
+    assert answer["cards"] == [] and "Kapas" in [c["label"] for c in answer["chips"]]
+    assert ask("Fasal nahi hai", answer["state"], picture())["cards"] == []
+
+
+def test_broken_photo_is_a_polite_answer():
+    assert ask("", image="data:image/png;base64,aGVsbG8=")["reply"] == T["broken_photo"]["roman"]
+
+
+@pytest.mark.parametrize("check, result", [
+    ({"subject": "other_plant", "clear": True, "crop": "Mango", "problem": "Leaf Spot", "confidence": 0.99}, "other_plant"),
+    ({"subject": "not_plant", "clear": True}, "not_plant"),
+    ({"subject": "farm_crop", "clear": False, "crop": "Cotton"}, "bad_photo"),
+    ({"subject": "farm_crop", "clear": True, "crop": ""}, "ask_crop"),
+    ({"subject": "farm_crop", "clear": True, "crop": "Cotton", "problem": "Whitefly", "confidence": 0.3}, "ask_problem"),
+    ({"subject": "farm_crop", "clear": True, "crop": "Cotton", "problem": "strange thing", "confidence": 0.9}, "ask_problem"),
+])
+def test_photo_decisions(check, result):
+    assert photo.combine(PhotoCheck(**check), Image.new("RGB", (300, 300), (60, 140, 50)), None)["result"] == result
+
+
+# ── Smart mode, with a scripted stand-in for Gemini ──
+class FakeGemini(BaseChatModel):
+    script: list = []
+    photo: object = None
+
+    @property
+    def _llm_type(self):
+        return "fake"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def with_structured_output(self, schema, **kwargs):
+        answer = self.photo
+        return type("Structured", (), {"invoke": staticmethod(lambda messages: answer)})()
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return ChatResult(generations=[ChatGeneration(message=step)])
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    def use(*script, photo_answer=None):
+        monkeypatch.setenv("GEMINI_API_KEY", "test")
+        fake = FakeGemini(script=list(script), photo=photo_answer)
+        monkeypatch.setattr(agent, "make_llm", lambda *a: fake)
+    return use
+
+
+def tool(name, **args):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": name}])
+
+
+def test_tree_photo_gets_no_medicine(gemini):
+    gemini(photo_answer=PhotoCheck(subject="other_plant", clear=True))
+    answer = ask("is ki dawai batao", image=picture())
+    assert answer["reply"] == T["other_plant"]["roman"] and answer["cards"] == [] and answer["mode"] == "smart"
+
+
+def test_crop_photo_shows_a_card_marked_not_sure(gemini):
+    gemini(photo_answer=PhotoCheck(subject="crop_pest", clear=True, crop="cotton", problem="whitefly", confidence=0.7))
+    card = ask("", image=picture())["cards"][0]
+    assert card["sure"] is False and card["medicine"]["name"] == "Polo 500 SC"
+
+
+def test_smart_bill_has_all_products(gemini):
+    gemini(tool("prepare_bill", items=[{"product": "Confidor", "quantity": 2}, {"product": "Polo", "quantity": 3}], customer="Ali"), AIMessage("**Bill** tayyar hai, Confirm dabayein."))
+    answer = ask("sell 2 Confidor and 3 Polo to Ali")
+    assert len(answer["actions"]) == 1 and len(answer["actions"][0]["lines"]) == 2
+    assert answer["reply"] == "Bill tayyar hai, Confirm dabayein."
+
+
+def test_gemini_failure_leaves_nothing_behind(gemini):
+    gemini(tool("prepare_bill", items=[{"product": "Confidor", "quantity": 2}]), TimeoutError("slow"))
+    answer = ask("aaj ki sale")
+    assert answer["mode"] == "basic" and answer["actions"] == [] and answer["cards"][0]["type"] == "summary"
+
+
+# ── Service ──
+def test_service_needs_the_key(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app as service
+    client = TestClient(service.app)
+    monkeypatch.delenv("AI_SERVICE_KEY", raising=False)
+    assert client.post("/agent/chat", json={"message": "salam"}).status_code == 503
+    monkeypatch.setenv("AI_SERVICE_KEY", "secret")
+    assert client.post("/agent/chat", json={"message": "salam"}, headers={"x-service-key": "wrong"}).status_code == 403
+    assert client.post("/agent/chat", json={"message": "salam"}, headers={"x-service-key": "secret"}).json()["chips"]

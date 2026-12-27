@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { nextNumber } = require('../utils/numbering');
 
 const purchaseItemSchema = new mongoose.Schema(
   {
@@ -99,19 +100,18 @@ const purchaseSchema = new mongoose.Schema(
 
 // Virtual: remainingAmount
 purchaseSchema.virtual('remainingAmount').get(function () {
-  return Math.max(0, this.totalAmount - this.discountAmount - this.paidAmount);
+  const returned = (this.returns || []).reduce((s, r) => s + (r.totalReturnAmount || 0), 0);
+  return Math.max(0, this.totalAmount - this.discountAmount - returned - this.paidAmount);
 });
 
 purchaseSchema.set('toJSON', { virtuals: true });
 purchaseSchema.set('toObject', { virtuals: true });
 
 // Auto-generate purchase number
-purchaseSchema.pre('save', async function (next) {
+purchaseSchema.pre('save', async function () {
   if (!this.purchaseNumber) {
-    const count = await mongoose.model('Purchase').countDocuments();
-    this.purchaseNumber = `PO-${String(count + 1).padStart(5, '0')}`;
+    this.purchaseNumber = await nextNumber({ model: 'Purchase', field: 'purchaseNumber', prefix: 'PO' });
   }
-  next();
 });
 
 module.exports = mongoose.model('Purchase', purchaseSchema);

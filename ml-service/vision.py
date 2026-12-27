@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import base64
-import io
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import onnxruntime as ort
-from PIL import Image, ImageOps
+from PIL import Image
 
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 ONNX_PATH = MODELS_DIR / "best.onnx"
@@ -93,10 +91,7 @@ class CropVisionClassifier:
     def is_loaded(self) -> bool:
         return self.session is not None and len(self.labels) > 0
 
-    def _preprocess(self, image_bytes: bytes) -> np.ndarray:
-        img = Image.open(io.BytesIO(image_bytes))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-
+    def _tensor(self, img: Image.Image) -> np.ndarray:
         # Match Ultralytics classify validation transform: resize shorter side -> center crop -> [0, 1] RGB
         w, h = img.size
         target = self.imgsz
@@ -116,75 +111,40 @@ class CropVisionClassifier:
         arr = np.transpose(arr, (2, 0, 1))
         return np.expand_dims(arr, axis=0)
 
-    def predict_bytes(self, image_bytes: bytes, top_k: int = 5) -> dict[str, Any]:
+    def read(self, image: Image.Image, crop: str | None = None, top_k: int = 5) -> dict[str, Any]:
+        """Top guesses. With `crop`, only the classes of that crop are compared.
+
+        `crop_share` is how much the model itself believed in that crop before being told. When it is
+        low, the photo does not look like that crop to the model and its disease guess means little.
+        """
         if not self.is_loaded or self.session is None:
             raise RuntimeError("Vision model is not loaded.")
+        out = self.session.run(None, {self.input_name: self._tensor(image)})[0][0].astype(np.float64)
+        if not (0.98 <= out.sum() <= 1.02 and out.min() >= 0):
+            out = np.exp(out - out.max())
+            out = out / out.sum()
 
-        tensor = self._preprocess(image_bytes)
-        raw_out = self.session.run(None, {self.input_name: tensor})[0][0].astype(np.float64)
+        ids = list(range(len(out)))
+        share = 1.0
+        if crop:
+            ids = [i for i in ids if self.parsed_labels[i]["crop"].lower() == crop.lower()]
+            share = float(sum(out[i] for i in ids))
+            if not ids:
+                return {"crop_known": False, "crop_share": 0.0, "guesses": []}
+        ids.sort(key=lambda i: -out[i])
+        guesses = [{
+            "crop": self.parsed_labels[i]["crop"],
+            "problem": self.parsed_labels[i]["condition"],
+            "not_crop": self.parsed_labels[i]["raw_label"].lower().startswith("not_crop"),
+            "confidence": round(float(out[i]) / max(share, 1e-9), 4),
+        } for i in ids[:top_k]]
+        return {"crop_known": True, "crop_share": round(share, 4), "guesses": guesses}
 
-        total = float(raw_out.sum())
-        if not (0.98 <= total <= 1.02 and float(raw_out.min()) >= 0.0):
-            shifted = raw_out - np.max(raw_out)
-            exp = np.exp(shifted)
-            probs = exp / np.sum(exp)
-        else:
-            probs = raw_out
+    def crops(self) -> list[str]:
+        return sorted({m["crop"] for m in self.parsed_labels.values() if not m["raw_label"].lower().startswith("not_crop")})
 
-        top_indices = np.argsort(-probs)[:top_k]
-        predictions: list[dict[str, Any]] = []
-        for idx in top_indices:
-            cid = int(idx)
-            conf = float(probs[cid])
-            meta = self.parsed_labels[cid]
-            predictions.append({
-                "class_id": cid,
-                "raw_label": meta["raw_label"],
-                "crop": meta["crop"],
-                "condition": meta["condition"],
-                "display_name": meta["display_name"],
-                "is_healthy": meta["is_healthy"],
-                "confidence": round(conf, 4),
-                "confidence_pct": round(conf * 100.0, 2),
-            })
-
-        top1 = predictions[0]
-        low_confidence = top1["confidence"] < 0.65
-        clarifying_questions = []
-        if low_confidence:
-            clarifying_questions = [
-                "Please confirm which crop this is (e.g. Wheat, Cotton, Rice, Chili, Tomato).",
-                "Are you seeing insects on the underside of the leaf (whitefly, aphids, mites) or mainly spots/rust?",
-                "How old is the crop and did you apply any spray or fertilizer in the last 7 days?",
-            ]
-
-        return {
-            "top_prediction": top1,
-            "top_predictions": predictions,
-            "low_confidence": low_confidence,
-            "clarifying_questions": clarifying_questions,
-            "model_metrics": self.metrics,
-        }
-
-    def predict_base64(self, image_base64: str, top_k: int = 5) -> dict[str, Any]:
-        payload = image_base64.strip()
-        if "," in payload and payload.startswith("data:"):
-            payload = payload.split(",", 1)[1]
-        image_bytes = base64.b64decode(payload)
-        return self.predict_bytes(image_bytes, top_k=top_k)
-
-    def grouped_catalog(self) -> dict[str, list[dict[str, Any]]]:
-        grouped: dict[str, list[dict[str, Any]]] = {}
-        for cid in sorted(self.parsed_labels.keys()):
-            meta = self.parsed_labels[cid]
-            grouped.setdefault(meta["crop"], []).append({
-                "class_id": cid,
-                "raw_label": meta["raw_label"],
-                "condition": meta["condition"],
-                "display_name": meta["display_name"],
-                "is_healthy": meta["is_healthy"],
-            })
-        return dict(sorted(grouped.items(), key=lambda x: x[0]))
+    def problems(self, crop: str) -> list[str]:
+        return [m["condition"] for m in self.parsed_labels.values() if m["crop"].lower() == crop.lower()]
 
 
 vision_classifier = CropVisionClassifier()

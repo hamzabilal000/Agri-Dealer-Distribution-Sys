@@ -1,9 +1,15 @@
+const mongoose = require('mongoose');
 const Sale = require('../models/Sale');
 const Purchase = require('../models/Purchase');
 const Payable = require('../models/Payable');
 const Customer = require('../models/Customer');
 const Company = require('../models/Company');
 const CashBook = require('../models/CashBook');
+const Notification = require('../models/Notification');
+const { postCash } = require('../services/cashbook.service');
+const { refreshCustomer } = require('../services/customer.service');
+const { businessDate } = require('../utils/dates');
+const { httpError, sendError } = require('../utils/httpError');
 
 // ── CUSTOMER LEDGER ──
 exports.getCustomerLedger = async (req, res) => {
@@ -19,8 +25,11 @@ exports.getCustomerLedger = async (req, res) => {
       const totalReturns = (s.returns || []).reduce((sum, r) => sum + (r.totalReturnAmount || 0), 0);
       const originalTotal = s.totalAmount + totalReturns;
       entries.push({ date: s.saleDate, type: 'sale', description: `Sale ${s.invoiceNumber}`, debit: originalTotal, credit: 0, ref: s.invoiceNumber });
-      for (const p of s.payments) entries.push({ date: p.date, type: 'payment', description: `Payment for ${s.invoiceNumber}`, debit: 0, credit: p.amount, ref: s.invoiceNumber });
-      for (const r of s.returns) entries.push({ date: r.returnedAt, type: 'return', description: `Return ${r.returnNumber}`, debit: 0, credit: r.totalReturnAmount, ref: r.returnNumber });
+      for (const p of s.payments || []) {
+        // A minus payment is money given back to the customer
+        entries.push({ date: p.date, type: 'payment', description: p.amount < 0 ? p.notes || `Refund for ${s.invoiceNumber}` : `Payment for ${s.invoiceNumber}`, debit: p.amount < 0 ? -p.amount : 0, credit: p.amount > 0 ? p.amount : 0, ref: s.invoiceNumber });
+      }
+      for (const r of s.returns || []) entries.push({ date: r.returnedAt, type: 'return', description: `Return ${r.returnNumber}`, debit: 0, credit: r.totalReturnAmount, ref: r.returnNumber });
     }
     entries.sort((a, b) => new Date(a.date) - new Date(b.date));
     let balance = 0;
@@ -28,7 +37,7 @@ exports.getCustomerLedger = async (req, res) => {
 
     // Compute actual outstanding from unpaid sales
     const unpaidAgg = await Sale.aggregate([
-      { $match: { customer: require('mongoose').Types.ObjectId(customerId), status: { $in: ['credit', 'partial'] } } },
+      { $match: { customer: new mongoose.Types.ObjectId(customerId), status: { $in: ['credit', 'partial'] } } },
       { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
     ]);
     const actualOutstanding = Math.max(0, unpaidAgg[0]?.total || 0);
@@ -48,8 +57,10 @@ exports.getCompanyLedger = async (req, res) => {
     const entries = [];
     for (const p of purchases) {
       entries.push({ date: p.purchaseDate || p.createdAt, type: 'purchase', description: `Purchase ${p.purchaseNumber}`, debit: p.totalAmount - (p.discountAmount || 0), credit: 0, ref: p.purchaseNumber });
-      for (const pay of p.payments) entries.push({ date: pay.date, type: 'payment', description: `Payment for ${p.purchaseNumber}`, debit: 0, credit: pay.amount, ref: p.purchaseNumber });
-      for (const r of p.returns) entries.push({ date: r.returnedAt, type: 'return', description: `Return ${r.returnNumber}`, debit: 0, credit: r.totalReturnAmount, ref: r.returnNumber });
+      for (const pay of p.payments || []) {
+        entries.push({ date: pay.date, type: 'payment', description: pay.amount < 0 ? pay.notes || `Refund for ${p.purchaseNumber}` : `Payment for ${p.purchaseNumber}`, debit: pay.amount < 0 ? -pay.amount : 0, credit: pay.amount > 0 ? pay.amount : 0, ref: p.purchaseNumber });
+      }
+      for (const r of p.returns || []) entries.push({ date: r.returnedAt, type: 'return', description: `Return ${r.returnNumber}`, debit: 0, credit: r.totalReturnAmount, ref: r.returnNumber });
     }
     entries.sort((a, b) => new Date(a.date) - new Date(b.date));
     let balance = 0;
@@ -169,9 +180,9 @@ exports.getCashBook = async (req, res) => {
     const { date, startDate, endDate } = req.query;
     let f = {};
     if (req.branchId) f.branchId = req.branchId;
-    if (date) { const d = new Date(date); d.setHours(0,0,0,0); f.date = d; }
-    else if (startDate || endDate) { f.date = {}; if (startDate) f.date.$gte = new Date(startDate); if (endDate) { const ed = new Date(endDate); ed.setHours(23,59,59,999); f.date.$lte = ed; } }
-    else { const today = new Date(); today.setHours(0,0,0,0); f.date = today; }
+    if (date) f.date = businessDate(date);
+    else if (startDate || endDate) { f.date = {}; if (startDate) f.date.$gte = businessDate(startDate); if (endDate) f.date.$lte = businessDate(endDate); }
+    else f.date = businessDate();
     const books = await CashBook.find(f).sort({ date: -1 }).lean();
     res.json({ success: true, books });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
@@ -180,49 +191,36 @@ exports.getCashBook = async (req, res) => {
 // ── RECORD CUSTOMER PAYMENT (standalone) ──
 exports.recordCustomerPayment = async (req, res) => {
   try {
-    const { customerId, amount, mode, reference, notes } = req.body;
-    if (!customerId || !amount) return res.status(400).json({ success: false, message: 'Customer and amount required.' });
+    const { customerId, amount, mode = 'cash', reference, notes } = req.body;
+    const pay = Math.round(Number(amount) * 100) / 100;
+    if (!customerId || !(pay > 0)) throw httpError(400, 'Customer and a valid amount are required.');
+    if (!['cash', 'bank_transfer'].includes(mode)) throw httpError(400, 'Invalid payment mode.');
     const cust = await Customer.findById(customerId);
-    if (!cust) return res.status(404).json({ success: false, message: 'Customer not found' });
+    if (!cust) throw httpError(404, 'Customer not found');
 
-    const pay = Number(amount);
+    const owed = await refreshCustomer(cust._id);
+    if (owed <= 0) throw httpError(400, `${cust.name} does not owe any money.`);
+    if (pay > owed) throw httpError(400, `${cust.name} owes only ₨${owed.toLocaleString()}. Enter that amount or less.`);
 
-    // Apply payment to oldest unpaid sales first (FIFO)
-    const unpaidSales = await Sale.find({ customer: customerId, status: { $in: ['credit', 'partial'] } }).sort({ saleDate: 1 });
+    // Oldest bills are paid first
+    const unpaidSales = await Sale.find({ customer: cust._id, status: { $in: ['credit', 'partial'] } }).sort({ saleDate: 1 });
     let remaining = pay;
     for (const sale of unpaidSales) {
       if (remaining <= 0) break;
-      const owed = sale.totalAmount - sale.paidAmount;
-      const apply = Math.min(remaining, owed);
-      sale.paidAmount += apply;
-      sale.payments.push({ amount: apply, mode: mode || 'cash', reference: reference || '', date: new Date(), notes: notes || '' });
+      const apply = Math.min(remaining, Math.round((sale.totalAmount - sale.paidAmount) * 100) / 100);
+      if (apply <= 0) continue;
+      sale.paidAmount = Math.round((sale.paidAmount + apply) * 100) / 100;
+      sale.payments.push({ amount: apply, mode, reference: reference || '', date: new Date(), notes: notes || '' });
       sale.status = sale.paidAmount >= sale.totalAmount ? 'paid' : 'partial';
       await sale.save();
-      remaining -= apply;
+      remaining = Math.round((remaining - apply) * 100) / 100;
     }
 
-    // Recalculate customer outstanding from actual unpaid sales (authoritative)
-    const unpaidAgg = await Sale.aggregate([
-      { $match: { customer: cust._id, status: { $in: ['credit', 'partial'] } } },
-      { $group: { _id: null, total: { $sum: { $subtract: ['$totalAmount', '$paidAmount'] } } } },
-    ]);
-    cust.outstandingBalance = Math.max(0, unpaidAgg[0]?.total || 0);
-    await cust.save();
-
-    // Cash book entry
-    if (mode === 'cash' || !mode) {
-      const today = new Date(); today.setHours(0,0,0,0);
-      const cbQ = { date: today };
-      if (req.branchId) cbQ.branchId = req.branchId;
-      let book = await CashBook.findOne(cbQ);
-      if (!book) { const prevQ = { date: { $lt: today } }; if (req.branchId) prevQ.branchId = req.branchId; const prev = await CashBook.findOne(prevQ).sort({ date: -1 }); book = await CashBook.create({ date: today, openingBalance: prev?.closingBalance || 0, branchId: req.branchId || null }); }
-      book.entries.push({ type: 'collection', description: `Collection from ${cust.name}`, amount: pay, direction: 'in', time: new Date() });
-      book.cashIn += pay; book.closingBalance = book.openingBalance + book.cashIn - book.cashOut;
-      await book.save();
+    cust.outstandingBalance = await refreshCustomer(cust._id);
+    if (mode === 'cash') {
+      await postCash({ type: 'collection', description: `Collection from ${cust.name}`, amount: pay, referenceModel: 'Customer', referenceId: cust._id, branchId: req.branchId });
     }
-    await Notification.create({ type: 'payment_received', title: 'Payment Received', message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, reference: cust._id, referenceModel: 'Customer', branchId: req.branchId || null });
-    res.json({ success: true, message: `₨${pay} applied to ${cust.name}'s balance.`, customer: cust });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+    await Notification.create({ type: 'payment_received', category: 'payment_alert', title: 'Payment Received', message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, reference: cust._id, referenceModel: 'Customer', branchId: req.branchId || null });
+    res.json({ success: true, message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, customer: cust });
+  } catch (e) { sendError(res, e); }
 };
-
-const Notification = require('../models/Notification');

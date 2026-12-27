@@ -1,839 +1,222 @@
-import { useState, useEffect, useRef } from 'react'
-import ReactMarkdown from 'react-markdown'
-import api from '../services/api.js'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import {
-  HiOutlineCamera,
-  HiOutlinePaperAirplane,
-  HiOutlineCheckCircle,
-  HiOutlineXCircle,
-  HiOutlinePhotograph,
-  HiOutlineBeaker,
-  HiOutlineExclamation,
-  HiOutlineChatAlt2,
-  HiOutlineCollection,
-  HiOutlineSearch,
-  HiOutlineX,
-  HiOutlinePlus,
-} from 'react-icons/hi'
+import { HiOutlineCamera, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
+import api from '../services/api.js'
+import { shrinkPhoto } from '../utils/photo.js'
+import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
+import { textDir } from '../components/ai/labels.js'
 
-const LAND_UNITS = [
-  { value: 'killa', label: 'Killa' },
-  { value: 'acre', label: 'Acre' },
-  { value: 'kanal', label: 'Kanal' },
-  { value: 'marla', label: 'Marla' },
-  { value: 'murabba', label: 'Murabba' },
+const START = [
+  { icon: HiOutlineCamera, title: 'Fasal ki photo', urdu: 'فصل کی تصویر', photo: true },
+  { icon: HiOutlineLightningBolt, title: 'Fasal ka masla', urdu: 'فصل کا مسئلہ', send: 'Fasal ka masla' },
+  { icon: HiOutlineDocumentText, title: 'Bill banana hai', urdu: 'بل بنانا ہے', type: '2 botal Polo ka bill banao' },
+  { icon: HiOutlineUsers, title: 'Udhaar kis ka hai?', urdu: 'ادھار کس کا ہے؟', send: 'Sab ka udhaar dikhao' },
+  { icon: HiOutlineChartBar, title: 'Aaj ki sale', urdu: 'آج کی سیل', send: 'Aaj ki sale' },
 ]
-
-const QUICK_PROMPTS = [
-  { label: 'Cotton whitefly, 5 killa', text: 'Cotton par whitefly (safed makhi) hai, 5 killay ke liye best medicine aur dosage batao' },
-  { label: 'Wheat yellow rust, 3 acre', text: 'Wheat crop has Yellow Rust on 3 acres. Which fungicide is best and how many packs do I need?' },
-  { label: "Today's sales & alerts", text: "Show today's sales summary, cash collected, stock value, and any low-stock or expiring items." },
-  { label: 'Customer khata', text: 'Check customer khata and tell me who owes money right now.' },
-]
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
-}
-
-const money = (n) => `Rs ${Number(n || 0).toLocaleString()}`
-
-// ── Markdown renderer: no raw * or # ever shown ─────────────────────────────
-const mdComponents = {
-  h1: ({ children }) => <h4 className="mt-3 mb-1 text-sm font-bold text-gv-primary first:mt-0">{children}</h4>,
-  h2: ({ children }) => <h4 className="mt-3 mb-1 text-sm font-bold text-gv-primary first:mt-0">{children}</h4>,
-  h3: ({ children }) => <h4 className="mt-3 mb-1 text-sm font-bold text-gv-primary first:mt-0">{children}</h4>,
-  h4: ({ children }) => <h4 className="mt-3 mb-1 text-sm font-bold text-gv-primary first:mt-0">{children}</h4>,
-  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
-  ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
-  li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-  strong: ({ children }) => <strong className="font-bold text-gv-text">{children}</strong>,
-  em: ({ children }) => <em className="italic">{children}</em>,
-  hr: () => <hr className="my-3 border-gv-border" />,
-  code: ({ children }) => <span className="font-semibold">{children}</span>,
-}
-
-function Markdown({ children, light = false }) {
-  return (
-    <div className={`text-sm ${light ? 'text-white' : 'text-gv-text'}`}>
-      <ReactMarkdown components={mdComponents}>{String(children || '')}</ReactMarkdown>
-    </div>
-  )
-}
-
-// ── Highlight box: land, quantity, bill ─────────────────────────────────────
-function DosageBox({ med }) {
-  const d = med.dosage || {}
-  return (
-    <div className="grid grid-cols-3 gap-2 rounded-lg bg-gv-bg border border-gv-border p-3 text-center">
-      <div>
-        <p className="text-[10px] font-semibold uppercase text-gv-muted">Land</p>
-        <p className="text-sm font-bold text-gv-text">{d.input_area_value} {d.input_area_unit}</p>
-      </div>
-      <div>
-        <p className="text-[10px] font-semibold uppercase text-gv-muted">Needed</p>
-        <p className="text-sm font-bold text-gv-text">{d.packs_required} {med.unit}</p>
-        <p className="text-[10px] text-gv-muted">{d.total_dose_display} in {d.water_liters_required}L water</p>
-      </div>
-      <div>
-        <p className="text-[10px] font-semibold uppercase text-gv-muted">Total Bill</p>
-        <p className="text-sm font-black text-gv-primary">{money(d.total_estimated_cost_pkr)}</p>
-      </div>
-    </div>
-  )
-}
-
-function MedicineCard({ med, best, onStageSale }) {
-  return (
-    <div className={`rounded-xl border p-4 space-y-3 bg-white ${best ? 'border-gv-accent' : 'border-gv-border'}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[11px] text-gv-muted">{med.company_name}</p>
-          <h5 className="font-bold text-gv-text leading-tight">{med.product_name}</h5>
-          <p className="text-xs text-gv-muted">{med.active_ingredient}</p>
-        </div>
-        {best && <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">BEST MATCH</span>}
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gv-muted">
-        <span>In stock: <strong className="text-gv-text">{med.quantity_in_stock} {med.unit}</strong></span>
-        <span>Pack: <strong className="text-gv-text">{med.packaging_size}</strong></span>
-        <span>Price: <strong className="text-gv-text">{money(med.sale_price_per_unit)}</strong></span>
-      </div>
-      <DosageBox med={med} />
-      {med.why_best && <p className="text-xs text-gv-muted leading-relaxed">{med.why_best}</p>}
-      {onStageSale && (
-        <button
-          onClick={() => onStageSale(med)}
-          className="w-full py-2 rounded-xl bg-gv-primary text-white font-semibold text-xs hover:bg-gv-primary-dark transition"
-        >
-          Make Sale Bill ({med.dosage?.packs_required} {med.unit})
-        </button>
-      )}
-    </div>
-  )
-}
-
-function PrescriptionCard({ prescription, hasStock }) {
-  if (!prescription) return null
-  const ref = prescription.reference_dosage_for_land
-  return (
-    <div className="rounded-xl border border-gv-border bg-white p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h5 className="text-sm font-bold text-gv-text flex items-center gap-2">
-          <HiOutlineBeaker className="w-4 h-4 text-gv-primary" />
-          {hasStock ? 'Treatment Guide' : 'Recommended Treatment (not in your stock)'}
-        </h5>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div>
-          <p className="text-[10px] font-semibold uppercase text-gv-muted">Active Chemicals</p>
-          <p className="font-semibold text-gv-text">{(prescription.recommended_active_ingredients || []).join(', ')}</p>
-        </div>
-        <div>
-          <p className="text-[10px] font-semibold uppercase text-gv-muted">Market Brands</p>
-          <p className="font-semibold text-gv-text">{(prescription.market_reference_brands_pk || []).join(', ')}</p>
-        </div>
-      </div>
-      {ref && (
-        <div className="rounded-lg bg-gv-bg border border-gv-border p-3 text-xs">
-          <p className="text-[10px] font-semibold uppercase text-gv-muted">
-            Dose for {ref.input_area_value} {ref.input_area_unit}
-          </p>
-          <p className="font-bold text-gv-text">
-            {ref.total_chemical_needed} of {ref.primary_chemical} in {ref.water_liters_required}L water
-          </p>
-        </div>
-      )}
-      {prescription.application_and_cultural_care && (
-        <p className="text-xs text-gv-text leading-relaxed"><strong>How to apply:</strong> {prescription.application_and_cultural_care}</p>
-      )}
-      {prescription.safety_and_phi && (
-        <p className="text-xs text-amber-800 leading-relaxed"><strong>Safety:</strong> {prescription.safety_and_phi}</p>
-      )}
-    </div>
-  )
-}
-
-function StockResults({ stockMatches, onStageSale }) {
-  const alternatives = stockMatches?.in_stock_alternatives || []
-  return (
-    <div className="space-y-3">
-      {alternatives.length > 0 ? (
-        <>
-          <h4 className="text-sm font-bold text-gv-text">Available in Your Stock</h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {alternatives.slice(0, 4).map((med, i) => (
-              <MedicineCard key={med.inventory_id || i} med={med} best={i === 0} onStageSale={onStageSale} />
-            ))}
-          </div>
-        </>
-      ) : (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          No matching medicine found in your current stock.
-        </div>
-      )}
-      <PrescriptionCard prescription={stockMatches?.general_prescription} hasStock={alternatives.length > 0} />
-    </div>
-  )
-}
-
-function DiagnosisPanel({ vision, agronomy, stockMatches, onStageSale, onAskAgent }) {
-  const top = vision?.top_prediction
-  return (
-    <div className="space-y-4">
-      <div className="bg-white rounded-xl border border-gv-border shadow-sm p-5 space-y-3">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <p className="text-[11px] font-semibold uppercase text-gv-muted">{agronomy?.category || 'Diagnosis'}</p>
-            <h3 className="text-lg font-black text-gv-text">{top?.display_name || agronomy?.display_name}</h3>
-          </div>
-          {top && (
-            <span className="px-3 py-1 rounded-full bg-gv-bg border border-gv-border text-xs font-bold text-gv-primary">
-              {top.confidence_pct}% sure
-            </span>
-          )}
-        </div>
-        {vision?.low_confidence && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900 space-y-1">
-            <p className="font-bold flex items-center gap-1.5"><HiOutlineExclamation className="w-4 h-4" /> Not fully sure, please confirm with the farmer:</p>
-            <ul className="list-disc pl-5">
-              {(vision.clarifying_questions || []).map((q, i) => <li key={i}>{q}</li>)}
-            </ul>
-          </div>
-        )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className="bg-gv-bg rounded-lg p-3">
-            <p className="text-[10px] font-semibold uppercase text-gv-muted mb-1">Problem</p>
-            <p className="text-gv-text leading-relaxed">{agronomy?.problem_summary}</p>
-            {agronomy?.symptoms && <p className="text-gv-muted mt-1.5"><strong>Signs:</strong> {agronomy.symptoms}</p>}
-          </div>
-          <div className="bg-gv-bg rounded-lg p-3">
-            <p className="text-[10px] font-semibold uppercase text-gv-muted mb-1">Roman Urdu</p>
-            <p className="text-gv-text leading-relaxed">{agronomy?.urdu_summary}</p>
-          </div>
-        </div>
-        {onAskAgent && (
-          <button
-            onClick={() => onAskAgent(agronomy?.display_name)}
-            className="px-4 py-2 rounded-xl border border-gv-border text-gv-primary hover:bg-gv-bg text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <HiOutlineChatAlt2 className="w-4 h-4" /> Ask the assistant
-          </button>
-        )}
-      </div>
-      <StockResults stockMatches={stockMatches} onStageSale={onStageSale} />
-    </div>
-  )
-}
 
 export default function AIPrediction() {
-  const [activeTab, setActiveTab] = useState('agent')
-  const [modelInfo, setModelInfo] = useState(null)
+  const [messages, setMessages] = useState([])
+  const [text, setText] = useState('')
+  const [photo, setPhoto] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [info, setInfo] = useState(null)
   const [seeding, setSeeding] = useState(false)
+  const chatState = useRef({})
+  const lastPhoto = useRef('')
+  const fileRef = useRef(null)
+  const inputRef = useRef(null)
+  const listRef = useRef(null)
+  const lastRef = useRef(null)
+  const nextId = useRef(1)
 
-  const [areaValue, setAreaValue] = useState('1')
-  const [areaUnit, setAreaUnit] = useState('killa')
+  const loadInfo = () => api.get('/predict/info').then(({ data }) => setInfo(data)).catch(() => setInfo({ offline: true }))
+  useEffect(() => { loadInfo() }, [])
 
-  // Assistant chat
-  const [messages, setMessages] = useState([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content:
-        'Assalam-o-Alaikum! Fasal ya beemari ke bare mein poochiye, ya pattay ki **photo** bhejiye. Main aap ki zameen (killa / acre / kanal) ke hisaab se dawai, dosage aur total bill bata dunga. Sales, khata aur stock ke kaam bhi kar sakta hoon.',
-    },
-  ])
-  const [chatInput, setChatInput] = useState('')
-  const [chatImageFile, setChatImageFile] = useState(null)
-  const [chatImagePreview, setChatImagePreview] = useState('')
-  const [chatLoading, setChatLoading] = useState(false)
-  const [executingActionId, setExecutingActionId] = useState(null)
-  const chatEndRef = useRef(null)
-  const chatFileRef = useRef(null)
-  const msgSeqRef = useRef(1)
-  const nextMsgId = (prefix) => `${prefix}_${msgSeqRef.current++}`
+  // Show the START of the newest message, so a long answer is read from the top
+  useEffect(() => {
+    if (lastRef.current && listRef.current) listRef.current.scrollTo({ top: lastRef.current.offsetTop - 12, behavior: 'smooth' })
+  }, [messages.length, busy])
 
-  // Photo scan
-  const [scanPreview, setScanPreview] = useState('')
-  const [scanBase64, setScanBase64] = useState('')
-  const [scanLoading, setScanLoading] = useState(false)
-  const [scanResult, setScanResult] = useState(null)
-  const scanFileRef = useRef(null)
+  const add = (message) => setMessages((prev) => {
+    // A new bill replaces an older one that was never confirmed
+    const older = message.actions?.length
+      ? prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.status ? a : { ...a, status: 'replaced' })) } : m))
+      : prev
+    return [...older, { id: nextId.current++, ...message }]
+  })
 
-  // Disease guide
-  const [selectedCrop, setSelectedCrop] = useState('')
-  const [selectedDisease, setSelectedDisease] = useState('')
-  const [catalogSearch, setCatalogSearch] = useState('')
-  const [catalogLoading, setCatalogLoading] = useState(false)
-  const [catalogResult, setCatalogResult] = useState(null)
-
-  const loadModelInfo = async () => {
+  const ask = async ({ message = '', image = '', quick = false, bill = null, show }) => {
+    if (busy || (!message && !image && !bill)) return
+    const history = messages.filter((m) => !m.failed).slice(-8).map((m) => ({ role: m.role, content: m.memory || m.text }))
+    add({ role: 'user', text: show ?? message, image: show === undefined || image === photo ? image : '' })
+    setBusy(true)
     try {
-      const { data } = await api.get('/predict/model-info')
-      setModelInfo(data)
-    } catch {
-      toast.error('AI service is offline. Please start the AI service.')
+      if (image) lastPhoto.current = image
+      // The assistant asked which crop is in the photo, so the same photo goes along with the answer
+      const waitingForCrop = chatState.current.photo && chatState.current.waiting === 'crop'
+      const { data } = await api.post('/predict/agent-chat', {
+        message, history, quick, bill, state: chatState.current, imageBase64: image || (waitingForCrop && !bill ? lastPhoto.current : null),
+      })
+      chatState.current = data.state || {}
+      const shown = (data.cards || []).filter((c) => c.type === 'treatment').map((c) => `[shown: ${c.crop}, ${c.problem}, ${c.medicine?.name || 'no medicine in stock'}]`)
+      add({ role: 'assistant', text: data.reply, lang: data.lang, cards: data.cards, actions: data.actions, chips: data.chips, memory: [data.reply, ...shown].join(' ') })
+    } catch (err) {
+      add({ role: 'assistant', failed: true, text: err.response?.data?.message || 'Internet ya AI service ka masla hai. Thori dair baad dobara koshish karein.', retry: { message, image, quick, bill, show } })
+    } finally {
+      setBusy(false)
     }
   }
 
-  useEffect(() => {
-    let active = true
-    api
-      .get('/predict/model-info')
-      .then(({ data }) => { if (active) setModelInfo(data) })
-      .catch(() => { if (active) toast.error('AI service is offline. Please start the AI service.') })
-    return () => { active = false }
-  }, [])
+  const send = () => {
+    const message = text.trim()
+    if (busy || (!message && !photo)) return
+    ask({ message, image: photo })
+    setText(''); setPhoto('')
+  }
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, chatLoading])
+  const pickPhoto = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      setPhoto(await shrinkPhoto(file))
+      inputRef.current?.focus()
+    } catch {
+      toast.error('Yeh photo khul nahi rahi. JPG ya PNG photo chunein.')
+    }
+  }
 
-  const handleSeedStock = async () => {
+  const setAction = (id, change) => setMessages((prev) => prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.id === id ? { ...a, ...change } : a)) } : m)))
+
+  const confirm = async (action) => {
+    setAction(action.id, { status: 'saving', error: '' })
+    try {
+      const { data } = await api({ method: action.method, url: action.endpoint, data: action.payload })
+      setAction(action.id, { status: 'saved', result: data.sale?.invoiceNumber || data.message })
+    } catch (err) {
+      setAction(action.id, { status: undefined, error: err.response?.data?.message || 'Save nahi hua. Dobara koshish karein.' })
+    }
+  }
+
+  const makeBill = (medicine, quantity) => ask({ bill: { product: medicine.inventory_id, quantity }, show: `${quantity || ''} ${medicine.name}: bill`.trim() })
+
+  const addSamples = async () => {
     setSeeding(true)
     try {
       const { data } = await api.post('/predict/seed-agronomy-stock')
-      toast.success(data.message || 'Sample pesticides added')
-      loadModelInfo()
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not add sample pesticides')
-    } finally {
-      setSeeding(false)
-    }
+      toast.success(data.message); loadInfo()
+    } catch (err) { toast.error(err.response?.data?.message || 'Could not add sample products') } finally { setSeeding(false) }
   }
 
-  // ── Chat ──
-  const handleChatFileChange = async (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    try {
-      setChatImagePreview(await fileToBase64(file))
-      setChatImageFile(file)
-    } catch {
-      toast.error('Could not read image file')
-    }
-  }
-
-  const sendAgentMessage = async (overrideText = null) => {
-    const text = (overrideText !== null ? overrideText : chatInput).trim()
-    const attachedImg = overrideText !== null ? '' : chatImagePreview
-    if (!text && !attachedImg) return
-
-    const userMsg = {
-      id: nextMsgId('u'),
-      role: 'user',
-      content: text || 'Please check this crop photo and tell me the best medicine.',
-      image: attachedImg || null,
-    }
-    const historyPayload = messages
-      .filter((m) => m.id !== 'welcome')
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }))
-
-    setMessages((prev) => [...prev, userMsg])
-    if (overrideText === null) {
-      setChatInput('')
-      setChatImageFile(null)
-      setChatImagePreview('')
-      if (chatFileRef.current) chatFileRef.current.value = ''
-    }
-
-    setChatLoading(true)
-    try {
-      const { data } = await api.post('/predict/agent-chat', {
-        message: userMsg.content,
-        history: historyPayload,
-        imageBase64: attachedImg || null,
-        areaValue: Number(areaValue) || 1,
-        areaUnit,
-      })
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextMsgId('a'),
-          role: 'assistant',
-          content: data.reply || 'Done.',
-          diagnosis: data.diagnosis || null,
-          recommendations: data.recommendations || null,
-          pendingAction: data.pending_action || null,
-          actionStatus: data.pending_action ? 'pending' : null,
-        },
-      ])
-    } catch (err) {
-      const errMsg = err.response?.data?.message || 'The assistant could not reply. Please check that the AI service is running.'
-      toast.error(errMsg)
-      setMessages((prev) => [...prev, { id: nextMsgId('err'), role: 'assistant', content: `Sorry, ${errMsg}` }])
-    } finally {
-      setChatLoading(false)
-    }
-  }
-
-  const handleConfirmPendingAction = async (msgId, action) => {
-    setExecutingActionId(msgId)
-    try {
-      const { data } = await api({
-        method: (action.method || 'POST').toLowerCase(),
-        url: action.endpoint,
-        data: action.payload,
-      })
-      toast.success(data.message || 'Done')
-      const refText = data.sale?.invoiceNumber
-        ? `Invoice ${data.sale.invoiceNumber} created and stock updated.`
-        : data.message || 'Saved successfully.'
-      setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, actionStatus: 'confirmed', actionResultText: refText } : m)))
-      loadModelInfo()
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Action failed')
-    } finally {
-      setExecutingActionId(null)
-    }
-  }
-
-  const handleCancelPendingAction = (msgId) => {
-    setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, actionStatus: 'cancelled' } : m)))
-    toast('Cancelled. Nothing was saved.')
-  }
-
-  const handleStageSaleFromMedicine = (med) => {
-    if (!med?.product_name) return
-    const qty = Math.max(1, Number(med.dosage?.packs_required || 1))
-    setActiveTab('agent')
-    sendAgentMessage(`Create a cash sale invoice for ${qty} ${med.unit || 'bottles'} of ${med.product_name} for Walk-in Customer.`)
-  }
-
-  // ── Scanner ──
-  const runImageDiagnosis = async (b64, av = areaValue, au = areaUnit) => {
-    if (!b64) return
-    setScanLoading(true)
-    try {
-      const { data } = await api.post('/predict/diagnose', { imageBase64: b64, areaValue: Number(av) || 1, areaUnit: au })
-      setScanResult(data)
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not check the image')
-    } finally {
-      setScanLoading(false)
-    }
-  }
-
-  const handleScannerFile = async (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    try {
-      const b64 = await fileToBase64(file)
-      setScanPreview(b64)
-      setScanBase64(b64)
-      runImageDiagnosis(b64, areaValue, areaUnit)
-    } catch {
-      toast.error('Could not read image')
-    }
-  }
-
-  // ── Disease guide ──
-  const runCatalogRecommend = async (crop, disease, av = areaValue, au = areaUnit) => {
-    if (!crop || !disease) return
-    setCatalogLoading(true)
-    try {
-      const { data } = await api.post('/predict', { crop, disease, areaValue: Number(av) || 1, areaUnit: au })
-      setCatalogResult(data)
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not load recommendation')
-    } finally {
-      setCatalogLoading(false)
-    }
-  }
-
-  const cropNames = modelInfo?.crops ? Object.keys(modelInfo.crops) : []
-  const filteredDiseases = (() => {
-    if (!modelInfo?.crops) return []
-    const entries = selectedCrop
-      ? (modelInfo.crops[selectedCrop] || []).map((d) => ({ ...d, crop: selectedCrop }))
-      : Object.entries(modelInfo.crops).flatMap(([c, list]) => list.map((d) => ({ ...d, crop: c })))
-    if (!catalogSearch.trim()) return entries
-    const q = catalogSearch.toLowerCase()
-    return entries.filter((e) => e.display_name.toLowerCase().includes(q))
-  })()
-
-  const needsSeed = modelInfo && Number(modelInfo.agronomy_ready_count || 0) === 0
-
-  const TABS = [
-    { id: 'agent', icon: HiOutlineChatAlt2, label: 'Assistant' },
-    { id: 'scanner', icon: HiOutlineCamera, label: 'Photo Scan' },
-    { id: 'catalog', icon: HiOutlineCollection, label: 'Disease Guide' },
-  ]
+  const newChat = () => { setMessages([]); chatState.current = {}; lastPhoto.current = '' }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      {/* Page header (same style as Inventory) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="max-w-3xl mx-auto flex flex-col h-[calc(100dvh-105px)] min-h-[460px]">
+      <div className="flex items-center justify-between gap-3 pb-3">
         <div>
           <h1 className="text-2xl font-black text-gv-text">AI Help</h1>
-          <p className="text-sm text-gv-muted">Crop problems, medicine, dosage and shop tasks</p>
+          {info?.offline && <p className="text-sm font-semibold text-red-600">AI service is not running</p>}
+          {info && !info.offline && !info.smart && <p className="text-sm text-amber-700">Basic mode: smart AI is off, so please write short and clear</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {needsSeed && (
-            <button
-              onClick={handleSeedStock}
-              disabled={seeding}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gv-border bg-white text-gv-text text-sm font-semibold hover:bg-gv-bg transition disabled:opacity-60"
-            >
-              <HiOutlinePlus className="w-4 h-4" />
-              {seeding ? 'Adding...' : 'Add Sample Pesticides'}
-            </button>
-          )}
-          <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-gv-border bg-white">
-            <span className="text-xs font-semibold text-gv-muted">Land</span>
-            <input
-              type="number"
-              min="0.1"
-              step="0.5"
-              value={areaValue}
-              onChange={(e) => setAreaValue(e.target.value)}
-              className="w-16 px-2 py-1 rounded-lg border border-gv-border text-sm font-bold text-center focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
-            />
-            <select
-              value={areaUnit}
-              onChange={(e) => setAreaUnit(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-gv-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
-            >
-              {LAND_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-1 border-b border-gv-border">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setActiveTab(t.id)}
-            className={`px-4 py-2.5 text-sm font-semibold flex items-center gap-2 border-b-2 -mb-px transition ${
-              activeTab === t.id ? 'border-gv-primary text-gv-primary' : 'border-transparent text-gv-muted hover:text-gv-text'
-            }`}
-          >
-            <t.icon className="w-4 h-4" />
-            {t.label}
+        {messages.length > 0 && (
+          <button type="button" onClick={newChat} disabled={busy} className="shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-gv-border bg-white text-sm font-semibold text-gv-text hover:bg-gv-bg disabled:opacity-60">
+            <HiOutlineRefresh className="w-4 h-4" /> New chat
           </button>
-        ))}
+        )}
       </div>
 
-      {/* ── ASSISTANT ── */}
-      {activeTab === 'agent' && (
-        <div className="bg-white rounded-xl border border-gv-border shadow-sm flex flex-col h-[70vh] min-h-[500px] overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-gv-bg/30">
-            {messages.map((m) => (
-              <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                <div
-                  className={`max-w-[94%] sm:max-w-[82%] rounded-2xl px-4 py-3 shadow-sm ${
-                    m.role === 'user'
-                      ? 'bg-gv-primary text-white rounded-br-sm'
-                      : 'bg-white border border-gv-border rounded-bl-sm'
-                  }`}
-                >
-                  {m.image && <img src={m.image} alt="Crop" className="max-h-44 rounded-lg mb-2 object-cover" />}
-                  {m.role === 'user' ? (
-                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.content}</p>
-                  ) : (
-                    <Markdown>{m.content}</Markdown>
-                  )}
-                </div>
-
-                {/* 1. Diagnosis (from photo) */}
-                {m.diagnosis?.vision?.top_prediction && (
-                  <div className="mt-2.5 max-w-[94%] sm:max-w-[82%] w-full bg-white rounded-xl border border-gv-border p-4 shadow-sm">
-                    <p className="text-[11px] font-semibold uppercase text-gv-muted">Diagnosis</p>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <h4 className="font-bold text-gv-text">{m.diagnosis.vision.top_prediction.display_name}</h4>
-                      <span className="px-2.5 py-0.5 rounded-full bg-gv-bg border border-gv-border text-xs font-bold text-gv-primary">
-                        {m.diagnosis.vision.top_prediction.confidence_pct}% sure
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* 2 + 3. Medicine, dosage and bill, or treatment guide */}
-                {m.recommendations && (m.recommendations.in_stock_alternatives?.length > 0 || m.recommendations.general_prescription) && (
-                  <div className="mt-2.5 max-w-[94%] sm:max-w-[82%] w-full">
-                    <StockResults stockMatches={m.recommendations} onStageSale={handleStageSaleFromMedicine} />
-                  </div>
-                )}
-
-                {/* 4. Next step: confirmation */}
-                {m.pendingAction && (
-                  <div className="mt-2.5 max-w-[94%] sm:max-w-[82%] w-full bg-white rounded-xl border border-gv-border p-4 shadow-sm space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase text-gv-muted">Please confirm</p>
-                        <h4 className="font-bold text-gv-text">{m.pendingAction.title}</h4>
-                        <p className="text-xs text-gv-muted">{m.pendingAction.description}</p>
-                      </div>
-                      {m.actionStatus === 'confirmed' && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center gap-1">
-                          <HiOutlineCheckCircle className="w-4 h-4" /> Done
-                        </span>
-                      )}
-                      {m.actionStatus === 'cancelled' && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 text-xs font-bold flex items-center gap-1">
-                          <HiOutlineXCircle className="w-4 h-4" /> Cancelled
-                        </span>
-                      )}
-                    </div>
-                    <div className="rounded-lg border border-gv-border divide-y divide-gv-border text-xs">
-                      {(m.pendingAction.summary || []).map((row, idx) => (
-                        <div key={idx} className="flex justify-between px-3 py-2">
-                          <span className="text-gv-muted">{row.label}</span>
-                          <span className="font-semibold text-gv-text">{row.value}</span>
-                        </div>
-                      ))}
-                    </div>
-                    {m.actionStatus === 'pending' && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleConfirmPendingAction(m.id, m.pendingAction)}
-                          disabled={executingActionId === m.id}
-                          className="flex-1 py-2.5 rounded-xl bg-gv-primary hover:bg-gv-primary-dark text-white font-semibold text-sm transition disabled:opacity-60"
-                        >
-                          {executingActionId === m.id ? 'Saving...' : 'Confirm'}
-                        </button>
-                        <button
-                          onClick={() => handleCancelPendingAction(m.id)}
-                          disabled={executingActionId === m.id}
-                          className="px-4 py-2.5 rounded-xl border border-gv-border bg-white hover:bg-gv-bg text-gv-text font-semibold text-sm transition"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    )}
-                    {m.actionStatus === 'confirmed' && m.actionResultText && (
-                      <p className="text-xs font-semibold text-emerald-700">{m.actionResultText}</p>
-                    )}
-                  </div>
-                )}
+      <div className="flex-1 min-h-0 flex flex-col bg-white rounded-xl border border-gv-border shadow-sm overflow-hidden">
+        <div ref={listRef} role="log" aria-live="polite" className="relative flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gv-bg/40">
+          {messages.length === 0 && (
+            <div className="h-full flex flex-col items-center justify-center text-center gap-5 py-4">
+              <div>
+                <h2 className="text-xl font-black text-gv-text">Assalam-o-Alaikum! Kya madad chahiye?</h2>
+                <p className="font-urdu text-gv-muted mt-1" dir="rtl" lang="ur">اردو، رومن اردو یا انگریزی، جیسے آسان لگے ویسے لکھیں</p>
               </div>
-            ))}
-
-            {chatLoading && (
-              <div className="flex items-center gap-3 text-xs text-gv-muted bg-white border border-gv-border rounded-2xl px-4 py-3 w-fit">
-                <div className="w-4 h-4 border-2 border-gv-primary border-t-transparent rounded-full animate-spin" />
-                Checking your stock...
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 w-full max-w-lg">
+                {START.map((s) => (
+                  <button
+                    key={s.title} type="button" disabled={busy}
+                    onClick={() => (s.photo ? fileRef.current?.click() : s.type ? (setText(s.type), inputRef.current?.focus()) : ask({ message: s.send, quick: true }))}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border bg-white px-3 py-4 hover:border-gv-accent hover:shadow-md transition ${s.photo ? 'border-gv-accent col-span-2 sm:col-span-1' : 'border-gv-border'}`}
+                  >
+                    <s.icon className="w-6 h-6 text-gv-primary" />
+                    <span className="text-sm font-bold text-gv-text">{s.title}</span>
+                    <span className="font-urdu text-xs text-gv-muted" dir="rtl" lang="ur">{s.urdu}</span>
+                  </button>
+                ))}
               </div>
-            )}
-            <div ref={chatEndRef} />
-          </div>
-
-          {/* Composer */}
-          <div className="p-3 sm:p-4 border-t border-gv-border bg-white space-y-2.5">
-            <div className="flex flex-wrap gap-2">
-              {QUICK_PROMPTS.map((qp) => (
-                <button
-                  key={qp.label}
-                  onClick={() => sendAgentMessage(qp.text)}
-                  disabled={chatLoading}
-                  className="px-3 py-1.5 rounded-full border border-gv-border bg-white hover:bg-gv-bg text-xs font-medium text-gv-text transition disabled:opacity-50"
-                >
-                  {qp.label}
+              {info?.stockCount === 0 && (
+                <button type="button" onClick={addSamples} disabled={seeding} className="text-sm font-semibold text-gv-primary underline underline-offset-4 disabled:opacity-60">
+                  {seeding ? 'Adding...' : 'Your stock is empty. Add sample products to try it'}
                 </button>
-              ))}
-            </div>
-
-            {chatImagePreview && (
-              <div className="flex items-center gap-3 bg-gv-bg px-3 py-2 rounded-xl border border-gv-border w-fit">
-                <img src={chatImagePreview} alt="Preview" className="w-12 h-12 rounded-lg object-cover" />
-                <p className="text-xs font-semibold text-gv-text truncate max-w-[180px]">{chatImageFile?.name || 'Crop photo'}</p>
-                <button
-                  onClick={() => {
-                    setChatImageFile(null)
-                    setChatImagePreview('')
-                    if (chatFileRef.current) chatFileRef.current.value = ''
-                  }}
-                  className="p-1 rounded-lg hover:bg-red-50 text-red-500"
-                >
-                  <HiOutlineX className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input ref={chatFileRef} type="file" accept="image/*" onChange={handleChatFileChange} className="hidden" />
-              <button
-                type="button"
-                onClick={() => chatFileRef.current?.click()}
-                className="p-3 rounded-xl border border-gv-border bg-white hover:bg-gv-bg text-gv-primary transition"
-                title="Attach crop photo"
-              >
-                <HiOutlinePhotograph className="w-5 h-5" />
-              </button>
-              <input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    sendAgentMessage()
-                  }
-                }}
-                placeholder="Type your question (English, Roman Urdu or Urdu)..."
-                className="flex-1 min-w-0 px-4 py-3 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
-              />
-              <button
-                type="button"
-                onClick={() => sendAgentMessage()}
-                disabled={chatLoading || (!chatInput.trim() && !chatImagePreview)}
-                className="px-5 py-3 rounded-xl bg-gv-primary text-white font-semibold text-sm hover:bg-gv-primary-dark disabled:opacity-50 transition flex items-center gap-2"
-              >
-                <HiOutlinePaperAirplane className="w-4 h-4 rotate-90" />
-                <span className="hidden sm:inline">Send</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── PHOTO SCAN ── */}
-      {activeTab === 'scanner' && (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <div className="lg:col-span-2 bg-white rounded-xl border border-gv-border p-5 shadow-sm space-y-4 h-fit">
-            <div>
-              <h2 className="text-base font-bold text-gv-text">Upload Crop Photo</h2>
-              <p className="text-xs text-gv-muted">Clear photo of the affected leaf, stem or pest</p>
-            </div>
-            <input ref={scanFileRef} type="file" accept="image/*" onChange={handleScannerFile} className="hidden" />
-            <div
-              onClick={() => scanFileRef.current?.click()}
-              className="border-2 border-dashed border-gv-border hover:border-gv-accent rounded-xl p-5 text-center cursor-pointer bg-gv-bg/40 transition"
-            >
-              {scanPreview ? (
-                <img src={scanPreview} alt="Crop preview" className="max-h-56 mx-auto rounded-lg object-contain" />
-              ) : (
-                <div className="py-8 space-y-2">
-                  <HiOutlineCamera className="w-10 h-10 text-gv-accent mx-auto" />
-                  <p className="text-sm font-semibold text-gv-text">Tap to upload a photo</p>
-                  <p className="text-xs text-gv-muted">JPG, PNG or WEBP up to 10 MB</p>
-                </div>
               )}
             </div>
-            <button
-              type="button"
-              disabled={!scanBase64 || scanLoading}
-              onClick={() => runImageDiagnosis(scanBase64, areaValue, areaUnit)}
-              className="w-full py-2.5 rounded-xl bg-gv-primary text-white font-semibold text-sm hover:bg-gv-primary-dark disabled:opacity-50 transition"
-            >
-              {scanLoading ? 'Checking...' : 'Check Again for Current Land'}
+          )}
+
+          {messages.map((m, index) => {
+            const last = index === messages.length - 1
+            const dir = textDir(m.role === 'user' && /[\u0600-\u06FF]/.test(m.text || '') ? 'ur' : m.lang)
+            if (m.role === 'user') {
+              return (
+                <div key={m.id} ref={last ? lastRef : null} className="flex justify-end">
+                  <div dir={dir.dir} className={`max-w-[85%] rounded-2xl rounded-br-sm bg-gv-primary text-white px-4 py-2.5 text-sm ${dir.className}`}>
+                    {m.image && <img src={m.image} alt="Photo you sent" className="max-h-48 rounded-lg mb-1.5" />}
+                    {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                  </div>
+                </div>
+              )
+            }
+            return (
+              <div key={m.id} ref={last ? lastRef : null} className="space-y-3 sm:max-w-[92%]">
+                <div dir={dir.dir} lang={dir.lang} className={`w-fit max-w-full rounded-2xl rounded-bl-sm border px-4 py-2.5 text-[15px] leading-relaxed ${m.failed ? 'bg-red-50 border-red-200 text-red-800' : 'bg-white border-gv-border text-gv-text'} ${dir.className}`}>
+                  <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                  {m.failed && last && (
+                    <button type="button" onClick={() => { setMessages((prev) => prev.slice(0, -2)); ask(m.retry) }} className="mt-2 font-bold underline underline-offset-4">Dobara koshish karein</button>
+                  )}
+                </div>
+                {m.cards?.map((card, i) => <AnswerCard key={i} card={card} onBill={makeBill} busy={busy} />)}
+                {m.actions?.map((a) => <ConfirmCard key={a.id} action={a} onConfirm={() => confirm(a)} onCancel={() => setAction(a.id, { status: 'cancelled' })} />)}
+                {last && !busy && m.chips?.length > 0 && (
+                  <div dir={dir.dir} className={`flex flex-wrap gap-2 ${dir.className}`}>
+                    {m.chips.map((c) => (
+                      <button key={c.label} type="button" onClick={() => ask({ message: c.send, quick: true, show: c.label })} className="px-4 py-2 rounded-full border border-gv-accent/50 bg-white text-sm font-semibold text-gv-primary hover:bg-gv-accent/10 transition">{c.label}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          {busy && (
+            <div role="status" className="w-fit flex items-center gap-2.5 rounded-2xl border border-gv-border bg-white px-4 py-2.5 text-sm text-gv-muted">
+              <span className="w-4 h-4 border-2 border-gv-primary border-t-transparent rounded-full animate-spin" /> Dekh raha hoon...
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-gv-border p-3 space-y-2">
+          {photo && (
+            <div className="flex items-center gap-3 w-fit rounded-xl border border-gv-border bg-gv-bg p-2 pe-3">
+              <img src={photo} alt="Photo to send" className="w-14 h-14 rounded-lg object-cover" />
+              <span className="text-sm text-gv-text">Photo tayyar hai. Send dabayein.</span>
+              <button type="button" onClick={() => setPhoto('')} aria-label="Remove photo" className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"><HiOutlineX className="w-4 h-4" /></button>
+            </div>
+          )}
+          <form onSubmit={(e) => { e.preventDefault(); send() }} className="flex items-center gap-2">
+            <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} className="hidden" />
+            <button type="button" onClick={() => fileRef.current?.click()} aria-label="Add a crop photo" title="Add a crop photo" className="p-3 rounded-xl border border-gv-border text-gv-primary hover:bg-gv-bg transition"><HiOutlineCamera className="w-6 h-6" /></button>
+            <input
+              ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} dir="auto" maxLength={2000} aria-label="Your message"
+              placeholder="Yahan likhein..."
+              className="flex-1 min-w-0 px-4 py-3 rounded-xl border border-gv-border bg-white text-base focus:outline-none focus:ring-2 focus:ring-gv-accent/40"
+            />
+            <button type="submit" disabled={busy || (!text.trim() && !photo)} aria-label="Send" className="p-3 sm:px-5 rounded-xl bg-gv-primary text-white font-bold hover:bg-gv-primary-dark transition disabled:opacity-50">
+              <HiOutlinePaperAirplane className="w-6 h-6 rotate-90" />
             </button>
-          </div>
-
-          <div className="lg:col-span-3 space-y-4">
-            {!scanResult && !scanLoading && (
-              <div className="bg-white rounded-xl border border-gv-border p-10 text-center shadow-sm">
-                <HiOutlinePhotograph className="w-12 h-12 text-gv-accent mx-auto mb-3" />
-                <h3 className="text-base font-bold text-gv-text">Upload a photo to begin</h3>
-                <p className="text-sm text-gv-muted mt-1">You will see the problem, the best medicine in your stock, dosage and total bill.</p>
-              </div>
-            )}
-            {scanLoading && (
-              <div className="bg-white rounded-xl border border-gv-border p-10 text-center shadow-sm">
-                <div className="animate-spin rounded-full h-10 w-10 border-4 border-gv-primary border-t-transparent mx-auto mb-3" />
-                <p className="text-sm font-semibold text-gv-text">Checking photo and matching your stock...</p>
-              </div>
-            )}
-            {scanResult && !scanLoading && (
-              <DiagnosisPanel
-                vision={scanResult.vision}
-                agronomy={scanResult.agronomy}
-                stockMatches={scanResult.stock_matches}
-                onStageSale={handleStageSaleFromMedicine}
-                onAskAgent={(label) => {
-                  setActiveTab('agent')
-                  sendAgentMessage(`Explain ${label} in detail for ${areaValue} ${areaUnit} and recommend the best treatment from stock.`)
-                }}
-              />
-            )}
-          </div>
+          </form>
         </div>
-      )}
-
-      {/* ── DISEASE GUIDE ── */}
-      {activeTab === 'catalog' && (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <div className="lg:col-span-2 bg-white rounded-xl border border-gv-border p-5 shadow-sm space-y-3 h-fit">
-            <h2 className="text-base font-bold text-gv-text">Browse Crops and Problems</h2>
-            <select
-              value={selectedCrop}
-              onChange={(e) => { setSelectedCrop(e.target.value); setSelectedDisease('') }}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-gv-border bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
-            >
-              <option value="">All crops</option>
-              {cropNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <div className="relative">
-              <HiOutlineSearch className="w-4 h-4 text-gv-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={catalogSearch}
-                onChange={(e) => setCatalogSearch(e.target.value)}
-                placeholder="Search disease or pest..."
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
-              />
-            </div>
-            <div className="max-h-[420px] overflow-y-auto space-y-1.5 pr-1">
-              {filteredDiseases.map((entry) => {
-                const isSelected = selectedCrop === entry.crop && selectedDisease === entry.condition
-                return (
-                  <button
-                    key={entry.raw_label}
-                    onClick={() => {
-                      setSelectedCrop(entry.crop)
-                      setSelectedDisease(entry.condition)
-                      runCatalogRecommend(entry.crop, entry.condition, areaValue, areaUnit)
-                    }}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition ${
-                      isSelected ? 'bg-gv-primary text-white border-gv-primary' : 'bg-white border-gv-border text-gv-text hover:bg-gv-bg'
-                    }`}
-                  >
-                    <span>{entry.display_name}</span>
-                    {entry.is_healthy && (
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${isSelected ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-700'}`}>Healthy</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="lg:col-span-3">
-            {!catalogResult && !catalogLoading && (
-              <div className="bg-white rounded-xl border border-gv-border p-10 text-center shadow-sm">
-                <HiOutlineCollection className="w-12 h-12 text-gv-accent mx-auto mb-3" />
-                <h3 className="text-base font-bold text-gv-text">Select a crop problem</h3>
-                <p className="text-sm text-gv-muted mt-1">Tap any item on the left to see the treatment, dosage for your land and stock availability.</p>
-              </div>
-            )}
-            {catalogLoading && (
-              <div className="bg-white rounded-xl border border-gv-border p-10 text-center shadow-sm">
-                <div className="animate-spin rounded-full h-10 w-10 border-4 border-gv-primary border-t-transparent mx-auto mb-3" />
-                <p className="text-sm font-semibold text-gv-text">Loading recommendation...</p>
-              </div>
-            )}
-            {catalogResult && !catalogLoading && (
-              <DiagnosisPanel
-                vision={null}
-                agronomy={catalogResult.agronomy}
-                stockMatches={catalogResult.stock_matches}
-                onStageSale={handleStageSaleFromMedicine}
-                onAskAgent={(label) => {
-                  setActiveTab('agent')
-                  sendAgentMessage(`Give full spray schedule and stock options for ${label} on ${areaValue} ${areaUnit}.`)
-                }}
-              />
-            )}
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   )
 }

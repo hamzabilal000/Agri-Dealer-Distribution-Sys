@@ -38,7 +38,7 @@ export default function Customers() {
   }
 
   const handleEdit = (c) => { setForm({ name: c.name, phone: c.phone||'', email: c.email||'', address: c.address||'', cnic: c.cnic||'', type: c.type||'regular', creditLimit: c.creditLimit||'', notes: c.notes||'' }); setEditing(c._id); setShowModal(true) }
-  const handleDelete = async (id) => { await api.delete(`/customers/${id}`); toast.success('Deleted'); fetch() }
+  const handleDelete = async (id) => { try { await api.delete(`/customers/${id}`); toast.success('Deleted'); fetch() } catch (err) { toast.error(err.response?.data?.message || 'Failed') } }
 
   const handleCollect = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')

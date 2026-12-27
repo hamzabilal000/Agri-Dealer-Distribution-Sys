@@ -42,12 +42,22 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 // Rate Limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 200,
+  max: 2000, // one shop shares one internet address and the bell checks every 30 seconds
   message: { success: false, message: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
 });
 app.use(limiter);
+
+// Slow down password guessing: only failed logins are counted
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  message: { success: false, message: 'Too many wrong passwords. Please wait 15 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 // CORS
 app.use(cors({
@@ -73,6 +83,7 @@ app.get('/health', (req, res) => {
 app.use('/api', extractBranchId);
 
 // API Routes
+app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/companies', companyRoutes);
 app.use('/api/inventory', inventoryRoutes);

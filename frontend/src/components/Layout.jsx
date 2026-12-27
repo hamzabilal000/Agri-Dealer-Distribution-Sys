@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal } from 'react-icons/hi'
@@ -11,6 +11,7 @@ const navGroups = [
       { to: '/sales', icon: HiOutlineDocumentText, label: 'Make a Sale' },
       { to: '/purchases', icon: HiOutlineShoppingCart, label: 'New Purchase' },
       { to: '/customers', icon: HiOutlineUsers, label: 'Customers' },
+      { to: '/ai-prediction', icon: HiOutlineLightningBolt, label: 'AI Help' },
     ]
   },
   {
@@ -29,7 +30,6 @@ const navGroups = [
     title: 'MORE', items: [
       { to: '/companies', icon: HiOutlineOfficeBuilding, label: 'Companies' },
       { to: '/reports', icon: HiOutlineChartBar, label: 'Reports' },
-      { to: '/ai-prediction', icon: HiOutlineLightningBolt, label: 'AI Help' },
     ]
   },
   {
@@ -44,6 +44,7 @@ const navGroups = [
 export default function Layout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const chatPage = useLocation().pathname === '/ai-prediction' // the chat fills the screen, so no footer there
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [unread, setUnread] = useState(0)
 
@@ -164,14 +165,14 @@ export default function Layout() {
         </header>
         <main id="main-content" className="flex-1 p-4 sm:p-6 overflow-y-auto">
           <Outlet />
-          <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
+          {!chatPage && <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 20px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.03), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
               <span style={{ fontSize: '14px', animation: 'leafSpin 4s ease-in-out infinite' }}>🌿</span>
               <span style={{ fontSize: '12px', color: '#17342c', fontWeight: '700' }}>Vehari Zarai Corporation</span>
               <span style={{ color: '#dde9d7' }}>·</span>
               <span style={{ fontSize: '13px', fontFamily: 'serif', color: '#22a76b', fontWeight: '600' }}>وہاڑی زرعی کارپوریشن</span>
             </div>
-          </footer>
+          </footer>}
           <style>{`
             @keyframes footerFadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
             @keyframes leafSpin { 0%, 100% { transform: rotate(0deg) scale(1); } 25% { transform: rotate(10deg) scale(1.1); } 75% { transform: rotate(-10deg) scale(1.1); } }

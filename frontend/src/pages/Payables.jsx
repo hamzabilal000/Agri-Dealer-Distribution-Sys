@@ -12,6 +12,7 @@ export default function Payables() {
   const [filterStatus, setFilterStatus] = useState('')
   const [payModal, setPayModal] = useState(null) // holds the entire payable object
   const [payAmount, setPayAmount] = useState('')
+  const [payMode, setPayMode] = useState('cash')
   const [editModal, setEditModal] = useState(null)
   const [editAmount, setEditAmount] = useState('')
   const [mounted, setMounted] = useState(false)
@@ -36,10 +37,10 @@ export default function Payables() {
       return toast.error(`Maximum payable amount is ₨${maxPayable.toLocaleString()}`)
     }
     try {
-      await api.post(`/payables/${payable._id}/pay`, { paidAmount: Number(payAmount) })
+      await api.post(`/payables/${payable._id}/pay`, { paidAmount: Number(payAmount), mode: payMode })
       toast.success(`₨${Number(payAmount).toLocaleString()} payment recorded!`)
       setPayModal(null); setPayAmount(''); fetchPayables()
-    } catch { toast.error('Failed to record payment') }
+    } catch (err) { toast.error(err.response?.data?.message || 'Failed to record payment') }
   }
 
   const handleEdit = async () => {
@@ -47,12 +48,12 @@ export default function Payables() {
     try {
       await api.put(`/payables/${editModal}`, { amount: Number(editAmount) })
       toast.success('Amount updated'); setEditModal(null); setEditAmount(''); fetchPayables()
-    } catch { toast.error('Failed') }
+    } catch (err) { toast.error(err.response?.data?.message || 'Failed') }
   }
 
   const handleDelete = async (id) => {
     try { await api.delete(`/payables/${id}`); toast.success('Deleted'); fetchPayables() }
-    catch { toast.error('Failed') }
+    catch (err) { toast.error(err.response?.data?.message || 'Failed') }
   }
 
   const fmt = (n) => `₨${(Number(n) || 0).toLocaleString()}`
@@ -257,6 +258,13 @@ export default function Payables() {
                 >
                   Pay Full Amount: {fmt(payModal.amount - (payModal.paidAmount || 0))}
                 </button>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', margin: '14px 0 6px', color: '#17342c' }}>
+                  Paid by
+                  <select value={payMode} onChange={e => setPayMode(e.target.value)} style={{ display: 'block', width: '100%', marginTop: '6px', padding: '11px 14px', borderRadius: '12px', border: '2px solid #dde9d7', background: 'white', fontSize: '14px' }}>
+                    <option value="cash">Cash (goes out of the cash register)</option>
+                    <option value="bank_transfer">Bank transfer</option>
+                  </select>
+                </label>
               </div>
 
               {/* Preview what will happen */}

@@ -1,0 +1,350 @@
+"""What the assistant can look up and prepare. Used by both the smart and the basic mode.
+
+Nothing here saves anything. A bill, payment or stock change only becomes a card with a Confirm
+button, and the normal shop API checks it again when the user presses it.
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from agronomy_kb import GROUPS, find_medicines, market_options, problem_group, stock_flags
+from dosage import ACRES_PER_UNIT
+from language import CROPS, PROBLEMS, clean, local_name, same_name
+from texts import label, money, say
+
+COMMON_PROBLEMS = {
+    "Cotton": ["Whitefly", "Jassid", "Pink Bollworm", "Leaf Curl Virus", "Mealybug", "Root Rot"],
+    "Wheat": ["Yellow Rust", "Brown Rust", "Aphid", "Smut", "Yellowing", "Root Rot"],
+    "Rice": ["Stem Borer", "Leaf Blast", "Bacterial Leaf Blight", "Leaf Spot", "Yellowing"],
+    "Maize": ["Fall Armyworm", "Stem Borer", "Leaf Spot", "Yellowing"],
+    "Sugarcane": ["Stem Borer", "Red Rot", "Rust", "Yellowing"],
+    "Potato": ["Late Blight", "Early Blight", "Aphid"],
+    "Tomato": ["Early Blight", "Late Blight", "Bollworm", "Leaf Curl Virus", "Whitefly"],
+    "Citrus": ["Canker", "Leaf Spot", "Aphid", "Yellowing"],
+    "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"],
+}
+OTHER_CROPS = ["Whitefly", "Aphid", "Bollworm", "Leaf Spot", "Yellowing", "Root Rot"]
+MAIN_CROPS = ["Cotton", "Wheat", "Rice", "Maize", "Sugarcane", "Potato", "Tomato", "Chili"]
+
+
+@dataclass
+class Shop:
+    lang: str = "roman"
+    name: str = ""
+    inventory: list[dict[str, Any]] = field(default_factory=list)
+    customers: list[dict[str, Any]] = field(default_factory=list)
+    stats: dict[str, Any] = field(default_factory=dict)
+    receivables: dict[str, Any] = field(default_factory=dict)
+    payables: dict[str, Any] = field(default_factory=dict)
+    state: dict[str, Any] = field(default_factory=dict)
+    # What goes back to the screen
+    cards: list[dict[str, Any]] = field(default_factory=list)
+    actions: list[dict[str, Any]] = field(default_factory=list)
+    chips: list[dict[str, str]] = field(default_factory=list)
+
+    def say(self, key: str, **values: object) -> str:
+        return say(key, self.lang, **values)
+
+    def chip(self, text: str, send: str | None = None) -> None:
+        if len(self.chips) < 8 and text not in [c["label"] for c in self.chips]:
+            self.chips.append({"label": text, "send": send or text})
+
+    def crop_name(self, crop: str) -> str:
+        return local_name(CROPS, crop, self.lang)
+
+    def problem_name(self, problem: str) -> str:
+        return local_name(PROBLEMS, problem, self.lang)
+
+    # ── Finding things by a loosely written name ──
+    def _match(self, query: str, rows: list[dict[str, Any]], names: list[str]) -> list[dict[str, Any]]:
+        q = clean(query)
+        if not q:
+            return []
+        exact = [r for r, n in zip(rows, names) if clean(n) == q]
+        if exact:
+            return exact
+        words = [w for w in q.split() if len(w) > 1]
+        scored = []
+        for row, name in zip(rows, names):
+            parts = clean(name).split()
+            hits = [max((same_name(w, p) for p in parts), default=0) for w in words]
+            if hits and min(hits) >= 84:
+                scored.append((sum(hits) / len(hits), row))
+        if not scored:
+            return []
+        top = max(s for s, _ in scored)
+        return [r for s, r in scored if s >= top - 1]
+
+    def find_products(self, query: str) -> list[dict[str, Any]]:
+        rows = [i for i in self.inventory if i.get("isActive", True)]
+        by_id = [r for r in rows if str(r.get("_id")) == str(query)]
+        if by_id:
+            return by_id
+        found = self._match(query, rows, [f"{r.get('productName', '')}" for r in rows])
+        found = found or self._match(query, rows, [f"{r.get('productName', '')} {r.get('packagingSize', '')} {r.get('companyName', '')}" for r in rows])
+        return found or self._match(query, rows, [str(r.get("activeIngredient") or r.get("chemicalType") or "") for r in rows])
+
+    def find_customers(self, query: str) -> list[dict[str, Any]]:
+        by_id = [c for c in self.customers if str(c.get("_id")) == str(query)]
+        digits = re.sub(r"\D", "", query or "")
+        by_phone = [c for c in self.customers if len(digits) >= 7 and digits in re.sub(r"\D", "", str(c.get("phone") or ""))]
+        return by_id or by_phone or self._match(query, self.customers, [str(c.get("name") or "") for c in self.customers])
+
+    def owed_by(self, customer: dict[str, Any]) -> float:
+        for r in self.receivables.get("customers", []):
+            if r.get("customerId") and str(r["customerId"]) == str(customer.get("_id")):
+                return float(r.get("outstandingBalance") or 0)
+        return 0.0
+
+    def _one_product(self, query: str) -> tuple[dict[str, Any] | None, str]:
+        found = self.find_products(query)
+        if not found:
+            return None, self.say("no_product", name=query)
+        if len(found) > 1:
+            for p in found[:6]:
+                text = f"{p['productName']} {p.get('packagingSize') or ''}".strip()
+                self.chip(text)
+            return None, self.say("which_product")
+        return found[0], ""
+
+    # ── Crops ──
+    def ask_crop(self, photo: bool = False) -> str:
+        self.state["waiting"] = "crop"
+        for c in MAIN_CROPS[:7]:
+            self.chip(self.crop_name(c))
+        if photo:
+            self.chip(label("chip_not_crop", self.lang))
+        return self.say("ask_crop_photo" if photo else "ask_crop")
+
+    def ask_problem(self, crop: str, photo: bool = False) -> str:
+        self.state.update(crop=crop, waiting="problem", problem=None)
+        for p in COMMON_PROBLEMS.get(crop, OTHER_CROPS):
+            self.chip(self.problem_name(p))
+        return self.say("ask_problem_photo" if photo else "ask_problem", crop=self.crop_name(crop))
+
+    def treatment(self, crop: str, problem: str, area_value: float | None = None, area_unit: str | None = None, sure: bool = True) -> str:
+        """Adds the treatment card. Returns the sentence that goes above it."""
+        group = problem_group(problem)
+        crop_l, problem_l = self.crop_name(crop), self.problem_name(problem)
+        if group == "healthy":
+            return self.say("healthy", crop=crop_l)
+        if group == "unknown":
+            return self.say("unknown_problem")
+
+        area_known = bool(area_value or self.state.get("area_value"))
+        value = float(area_value or self.state.get("area_value") or 1)
+        unit = area_unit if area_value and area_unit in ACRES_PER_UNIT else self.state.get("area_unit") or "killa"
+        if not 0 < value <= 100_000:
+            value = 1.0
+        self.state.update(crop=crop, problem=problem, sure=sure, waiting=None if area_known else "area")
+        if area_known:
+            self.state.update(area_value=value, area_unit=unit)
+
+        info = GROUPS[group]
+        found = find_medicines(crop, problem, self.inventory, value, unit)
+        best = found[0] if found else None
+        notes = []
+        if best:
+            self.state["product"] = best["inventory_id"]
+            if not best["crop_ok"]:
+                notes.append(self.say("crop_not_listed", crop=crop_l))
+            if not best["dose"]:
+                notes.append(self.say("no_dose"))
+            elif best["dose"]["packs"] and best["dose"]["packs"] > best["stock"]:
+                notes.append(self.say("short_stock", need=best["dose"]["packs"], have=f"{best['stock']:g}"))
+        days = best["phi"] if best else info["phi"]
+        self.cards.append({
+            "type": "treatment", "lang": self.lang, "crop": crop_l, "problem": problem_l, "sure": sure,
+            "what": info["what"][self.lang], "how": info["how"][self.lang],
+            "warning": self.say("warning_phi", days=days) if days else self.say("warning"),
+            "area": {"value": value, "unit": unit, "known": area_known},
+            "medicine": best, "others": found[1:4], "market": [] if best else market_options(problem), "notes": notes,
+        })
+        if not area_known:
+            for n in (1, 2, 5, 10):
+                self.chip(f"{n} killa" if self.lang != "ur" else f"{n} کلہ")
+        if not sure:
+            return self.say("treat_maybe", crop=crop_l, problem=problem_l)
+        return self.say("treat_ok" if best else "treat_none", crop=crop_l, problem=problem_l)
+
+    # ── Looking things up ──
+    def stock(self, query: str = "", only: str = "") -> str:
+        rows = [i for i in self.inventory if i.get("isActive", True)]
+        if query:
+            rows = self.find_products(query)
+            if not rows:
+                return self.say("no_product", name=query)
+        items = []
+        for i in rows:
+            f = stock_flags(i)
+            if (only == "low" and not f["low"]) or (only == "expiry" and not (f["expired"] or f["expiring"])):
+                continue
+            items.append({
+                "id": str(i.get("_id") or ""), "name": i.get("productName"), "pack": i.get("packagingSize") or "", "stock": float(i.get("quantity") or 0),
+                "unit": i.get("unit") or "pcs", "price": float(i.get("salePricePerUnit") or 0), "expiry": f["expiry"],
+                "status": "expired" if f["expired"] else "expiring" if f["expiring"] else "low" if f["low"] else "ok",
+            })
+        if not items:
+            return self.say({"low": "stock_low_none", "expiry": "stock_exp_none"}.get(only, "stock_none"))
+        if len(items) == 1:
+            self.state["product"] = items[0]["id"]
+        self.cards.append({"type": "stock", "lang": self.lang, "items": items[:30], "count": len(items)})
+        return self.say({"low": "stock_low", "expiry": "stock_exp"}.get(only, "stock_found"))
+
+    def khata(self, customer: str = "") -> str:
+        if customer:
+            found = self.find_customers(customer)
+            if not found:
+                return self.say("no_customer", name=customer)
+            if len(found) > 1:
+                for c in found[:6]:
+                    self.chip(str(c["name"]))
+                return self.say("which_customer")
+            c, owed = found[0], self.owed_by(found[0])
+            self.state["customer"] = str(c["_id"])
+            self.cards.append({"type": "khata", "lang": self.lang, "total": owed, "count": 1, "rows": [{"name": c["name"], "phone": c.get("phone") or "", "owed": owed}]})
+            return self.say("khata_one", name=c["name"], owed=money(owed)) if owed > 0 else self.say("owes_nothing", name=c["name"])
+        rows = [{"name": r.get("name"), "phone": r.get("phone") or "", "owed": float(r.get("outstandingBalance") or 0)} for r in self.receivables.get("customers", [])]
+        if not rows:
+            return self.say("khata_none")
+        total = float(self.receivables.get("totalReceivable") or 0)
+        self.cards.append({"type": "khata", "lang": self.lang, "total": total, "count": len(rows), "rows": rows[:20]})
+        return self.say("khata_all", total=money(total))
+
+    def summary(self) -> str:
+        s = self.stats
+        flags = [stock_flags(i) for i in self.inventory if i.get("isActive", True)]
+        rows = [("sales", money(s.get("todaySales", 0))), ("bills", str(s.get("todaySalesCount", 0))), ("to_receive", money(s.get("totalReceivable", 0))),
+                ("to_pay", money(s.get("pendingPayables", 0))), ("stock_value", money(s.get("totalStockValue", 0))),
+                ("low", str(sum(f["low"] for f in flags))), ("expired", str(sum(f["expired"] for f in flags)))]
+        self.cards.append({"type": "summary", "lang": self.lang, "rows": [{"label": label(k, self.lang), "value": v} for k, v in rows]})
+        return self.say("summary")
+
+    # ── Preparing work for the Confirm button ──
+    def _action(self, kind: str, method: str, endpoint: str, payload: dict[str, Any], rows: list[tuple[str, str]], lines: list[dict[str, Any]] | None = None) -> str:
+        self.actions.append({
+            "id": uuid.uuid4().hex, "type": kind, "lang": self.lang, "title": label(f"title_{kind}", self.lang), "method": method, "endpoint": endpoint,
+            "payload": payload, "lines": lines or [], "rows": [{"label": label(k, self.lang), "value": v} for k, v in rows],
+        })
+        self.state.update(waiting=None, draft=None)
+        return self.say("confirm")
+
+    def bill(self, items: list[dict[str, Any]], customer: str = "", mode: str = "cash", paid: float = 0, discount: float = 0) -> str:
+        # Kept while we ask something, so the user does not have to type the whole bill again
+        self.state["draft"] = {"items": items, "customer": customer, "mode": mode, "paid": paid, "discount": discount}
+        lines, wanted = [], {}
+        for n, it in enumerate(items):
+            it["product"] = str(it.get("product") or "")
+            product, problem = self._one_product(it["product"])
+            if not product:
+                self.state.update(waiting="product" if self.chips else None, draft_line=n)
+                return problem
+            flags, name, qty = stock_flags(product), product["productName"], it.get("quantity")
+            if flags["expired"]:
+                return self.say("expired_product", name=name, date=flags["expiry"])
+            self.state["product"] = str(product["_id"])
+            if not qty or float(qty) <= 0:
+                self.state.update(waiting="quantity", draft_line=n)
+                for q in (1, 2, 5, 10):
+                    self.chip(str(q))
+                return self.say("ask_quantity", name=name)
+            wanted[str(product["_id"])] = wanted.get(str(product["_id"]), 0) + float(qty)
+            if wanted[str(product["_id"])] > float(product.get("quantity") or 0):
+                return self.say("stock_less", name=name, have=f"{float(product.get('quantity') or 0):g}")
+            price = float(product.get("salePricePerUnit") or 0)
+            lines.append({"inventory": str(product["_id"]), "name": name, "pack": product.get("packagingSize") or "", "quantity": float(qty),
+                          "unit": product.get("unit") or "pcs", "price": price, "total": round(float(qty) * price, 2)})
+        if not lines:
+            return self.say("unclear")
+
+        mode = mode if mode in ("cash", "credit", "partial", "bank_transfer") else "cash"
+        subtotal = sum(line["total"] for line in lines)
+        if not 0 <= float(discount or 0) <= subtotal:
+            return self.say("bad_discount")
+        total = round(subtotal - float(discount or 0), 2)
+
+        buyer, buyer_name = None, ""
+        if customer and clean(customer) not in ("walk-in", "walk in", "walkin", "walk-in customer", "customer", "cash"):
+            found = self.find_customers(customer)
+            if len(found) > 1:
+                for c in found[:6]:
+                    self.chip(str(c["name"]))
+                self.state["waiting"] = "customer"
+                return self.say("which_customer")
+            buyer = found[0] if found else None
+            buyer_name = str(buyer["name"]) if buyer else customer.strip()
+        if mode in ("credit", "partial") and not buyer:
+            # Udhaar on an unknown name would never reach anybody's khata
+            self.state["waiting"] = "customer"
+            for c in self.customers[:6]:
+                self.chip(str(c["name"]))
+            return self.say("no_customer", name=buyer_name) if buyer_name else self.say("credit_needs_customer")
+        paid_now = {"credit": 0.0, "partial": float(paid or 0)}.get(mode, total)
+        if not 0 <= paid_now <= total:
+            return self.say("bad_value")
+
+        rows = [("customer", buyer_name or label("walkin", self.lang)), ("payment", label(mode, self.lang))]
+        if discount:
+            rows.append(("discount", money(discount)))
+        rows.append(("total", money(total)))
+        if mode in ("credit", "partial"):
+            rows += [("paid", money(paid_now))] if paid_now else []
+            rows.append(("udhaar", money(total - paid_now)))
+        payload = {
+            "customer": str(buyer["_id"]) if buyer else None, "customerName": buyer_name or "Walk-in Customer", "customerPhone": (buyer or {}).get("phone") or "",
+            "items": [{"inventory": line["inventory"], "quantity": line["quantity"], "salePricePerUnit": line["price"], "discountPerUnit": 0} for line in lines],
+            "discountAmount": float(discount or 0), "paymentMode": mode, "paidAmount": paid_now, "notes": "Made with AI Help",
+        }
+        return self._action("sale", "POST", "/sales", payload, rows, lines)
+
+    def payment(self, customer: str, amount: float = 0, mode: str = "cash") -> str:
+        found = self.find_customers(customer)
+        if len(found) != 1:
+            for c in (found or [])[:6]:
+                self.chip(str(c["name"]))
+            return self.say("which_customer") if found or not customer else self.say("no_customer", name=customer)
+        c, owed = found[0], self.owed_by(found[0])
+        self.state["customer"] = str(c["_id"])
+        if owed <= 0:
+            return self.say("owes_nothing", name=c["name"])
+        if not amount or float(amount) <= 0:
+            self.state["waiting"] = "amount"
+            self.chip(money(owed), f"{c['name']} {owed:g} wasool")
+            return self.say("ask_amount", name=c["name"])
+        if float(amount) > owed:
+            return self.say("owes_less", name=c["name"], owed=money(owed), amount=money(amount))
+        mode = "bank_transfer" if "bank" in (mode or "") else "cash"
+        rows = [("customer", str(c["name"])), ("owes_now", money(owed)), ("receiving", money(amount)), ("payment", label(mode, self.lang)), ("left", money(owed - float(amount)))]
+        return self._action("payment", "POST", "/accounts/collect-payment", {"customerId": str(c["_id"]), "amount": float(amount), "mode": mode, "notes": "Made with AI Help"}, rows)
+
+    def change_product(self, product: str, change: str, value: float = 0) -> str:
+        """change: price, add or set."""
+        p, problem = self._one_product(product)
+        if not p:
+            return problem
+        self.state["product"] = str(p["_id"])
+        name, unit, now = p["productName"], p.get("unit") or "pcs", float(p.get("quantity") or 0)
+        value = float(value or 0)
+        if change == "price":
+            if value <= 0:
+                self.state["waiting"] = "price"
+                return self.say("ask_price", name=name)
+            rows = [("product", name), ("old_price", money(p.get("salePricePerUnit"))), ("new_price", money(value))]
+            return self._action("price", "PUT", f"/inventory/{p['_id']}", {"salePricePerUnit": value}, rows)
+        if value < 0 or (change == "add" and value == 0):
+            return self.say("bad_value")
+        after = now + value if change == "add" else value
+        rows = [("product", name), ("stock_now", f"{now:g} {unit}"), ("stock_new", f"{after:g} {unit}")]
+        if change == "add":
+            return self._action("stock", "POST", f"/inventory/{p['_id']}/stock-in", {"quantity": value, "reason": "Added with AI Help"}, rows)
+        return self._action("stock", "POST", f"/inventory/{p['_id']}/adjust", {"newQuantity": value, "reason": "Corrected with AI Help"}, rows)
+
+    def new_customer(self, name: str, phone: str = "", address: str = "") -> str:
+        name = (name or "").strip()
+        if len(name) < 2:
+            return self.say("unclear")
+        rows = [("name", name), ("phone", phone or "-"), ("address", address or "-")]
+        return self._action("customer", "POST", "/customers", {"name": name, "phone": phone.strip(), "address": address.strip(), "type": "regular"}, rows)

@@ -48,7 +48,7 @@ export default function Reports() {
 
       <div className="flex flex-wrap items-center gap-3">
         {tabs.map(t => <button key={t.id} onClick={() => { setTab(t.id); document.getElementById('main-content')?.scrollTo(0, 0) }} className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === t.id ? 'bg-gv-primary text-white shadow-lg shadow-gv-primary/20' : 'bg-white border border-gv-border text-gv-text hover:bg-gv-bg'}`}><t.icon className="w-4 h-4" />{t.label}</button>)}
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className={inp} />
           <span className="text-gv-muted text-sm">to</span>
           <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className={inp} />

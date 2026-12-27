@@ -1,16 +1,17 @@
+"""What to use for which crop problem, and which product on the shelf fits.
+
+Every medicine and dose here must be checked once by an agriculture officer before customers rely on it.
+"""
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from dosage import calculate_dosage
-from vision import parse_class_label
+from dosage import calculate
 
-LABELS_PATH = Path(__file__).resolve().parent / "models" / "labels.json"
-
-# Curated starter Pakistani agri-input catalog (can also be seeded into branch Inventory)
+# Sample products for a new shop. Their label doses are also used when a shop item with exactly the
+# same active ingredient and strength has no dose saved.
 DEFAULT_AGRONOMY_CATALOG: list[dict[str, Any]] = [
     {
         "companyName": "Bayer CropScience",
@@ -346,524 +347,261 @@ DEFAULT_AGRONOMY_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
+# ── Problem groups ──────────────────────────────────────────────────────────
+# actives: best first. phi: days to wait before harvest (the longer of this and the label is shown).
+GROUPS: dict[str, dict[str, Any]] = {
+    "mite": {
+        "actives": ["Abamectin", "Diafenthiuron"], "phi": 14, "water": 100,
+        "what": {
+            "en": "Very small insects (mites) suck the sap from under the leaves. Leaves turn yellow or bronze.",
+            "roman": "Bohat chhoti jooen (mites) pattay ke neeche se ras choosti hain. Pattay peele ya tambay jaise ho jate hain.",
+            "ur": "بہت چھوٹی جوئیں پتے کے نیچے سے رس چوستی ہیں۔ پتے پیلے یا تانبے جیسے ہو جاتے ہیں۔"},
+        "how": {
+            "en": "Spray the underside of the leaves in the morning or evening.",
+            "roman": "Subah ya shaam ko pattay ke neeche wali taraf spray karein.",
+            "ur": "صبح یا شام کو پتوں کے نیچے والی طرف سپرے کریں۔"}},
+    "sucking": {
+        "actives": ["Diafenthiuron", "Flonicamid", "Pyriproxyfen", "Imidacloprid"], "phi": 14, "water": 100,
+        "what": {
+            "en": "A small insect sucks the sap. Leaves turn yellow, curl or become sticky.",
+            "roman": "Chhota keera ras choos raha hai. Pattay peele, murray hue ya chipchipay ho jate hain.",
+            "ur": "چھوٹا کیڑا رس چوس رہا ہے۔ پتے پیلے، مڑے ہوئے یا چپچپے ہو جاتے ہیں۔"},
+        "how": {
+            "en": "Spray early morning or evening and cover the underside of the leaves. Do not use the same medicine every time.",
+            "roman": "Subah sawere ya shaam ko spray karein, pattay ka neecha hissa zaroor geela karein. Har dafa aik hi dawai na dalein.",
+            "ur": "صبح سویرے یا شام کو سپرے کریں، پتے کا نچلا حصہ ضرور گیلا کریں۔ ہر دفعہ ایک ہی دوا نہ ڈالیں۔"}},
+    "chewing": {
+        "actives": ["Chlorantraniliprole", "Emamectin", "Lambda-Cyhalothrin"], "phi": 14, "water": 100,
+        "what": {
+            "en": "A worm or insect is eating the leaves, stem or fruit.",
+            "roman": "Sundi ya keera pattay, tana ya phal kha raha hai.",
+            "ur": "سنڈی یا کیڑا پتے، تنا یا پھل کھا رہا ہے۔"},
+        "how": {
+            "en": "Spray while the worms are still small, in the evening.",
+            "roman": "Jab sundi chhoti ho tab shaam ko spray karein.",
+            "ur": "جب سنڈی چھوٹی ہو تب شام کو سپرے کریں۔"}},
+    "virus": {
+        "actives": ["Diafenthiuron", "Flonicamid", "Imidacloprid"], "phi": 14, "water": 100,
+        "what": {
+            "en": "This is a virus. No medicine cures it. The spray only stops the insect that spreads it.",
+            "roman": "Yeh virus hai, is ka seedha ilaj nahi hota. Spray sirf us keeray ko rokta hai jo virus phailata hai.",
+            "ur": "یہ وائرس ہے، اس کا سیدھا علاج نہیں ہوتا۔ سپرے صرف اس کیڑے کو روکتا ہے جو وائرس پھیلاتا ہے۔"},
+        "how": {
+            "en": "Pull out badly affected plants first, then spray the rest of the field.",
+            "roman": "Pehle zyada kharab pauday nikaal dein, phir baqi khet mein spray karein.",
+            "ur": "پہلے زیادہ خراب پودے نکال دیں، پھر باقی کھیت میں سپرے کریں۔"}},
+    "bacterial": {
+        "actives": ["Copper"], "phi": 14, "water": 120,
+        "what": {
+            "en": "A bacterial disease. It spreads quickly with rain and water.",
+            "roman": "Yeh jarasimi beemari hai. Barish aur pani se tezi se phailti hai.",
+            "ur": "یہ جراثیمی بیماری ہے۔ بارش اور پانی سے تیزی سے پھیلتی ہے۔"},
+        "how": {
+            "en": "Wet both sides of the leaves. Do not spray in strong heat, and do not work in a wet field.",
+            "roman": "Pattay ki dono taraf spray karein. Tez garmi mein spray na karein aur geelay khet mein kaam na karein.",
+            "ur": "پتے کی دونوں طرف سپرے کریں۔ تیز گرمی میں سپرے نہ کریں اور گیلے کھیت میں کام نہ کریں۔"}},
+    "rust": {
+        "actives": ["Tebuconazole", "Propiconazole", "Azoxystrobin"], "phi": 21, "water": 100,
+        "what": {
+            "en": "A fungal disease on the leaves. If not sprayed in time, the grain stays weak.",
+            "roman": "Yeh phaphoondi ki beemari hai. Waqt par spray na ho to dana kamzor reh jata hai.",
+            "ur": "یہ پھپھوندی کی بیماری ہے۔ وقت پر سپرے نہ ہو تو دانہ کمزور رہ جاتا ہے۔"},
+        "how": {
+            "en": "Spray as soon as the first signs appear and cover the whole plant.",
+            "roman": "Pehli nishani nazar aate hi spray karein aur poora pauda geela karein.",
+            "ur": "پہلی نشانی نظر آتے ہی سپرے کریں اور پورا پودا گیلا کریں۔"}},
+    "late_blight": {
+        "actives": ["Metalaxyl", "Azoxystrobin"], "phi": 14, "water": 120,
+        "what": {
+            "en": "A dangerous fungal disease. In cool, wet weather it spreads very fast.",
+            "roman": "Yeh khatarnak phaphoondi hai. Thanday aur nami walay mausam mein bohat tezi se phailti hai.",
+            "ur": "یہ خطرناک پھپھوندی ہے۔ ٹھنڈے اور نمی والے موسم میں بہت تیزی سے پھیلتی ہے۔"},
+        "how": {
+            "en": "Spray today, do not wait. Do not water the field in the evening.",
+            "roman": "Aaj hi spray karein, intezar na karein. Shaam ko pani na lagayein.",
+            "ur": "آج ہی سپرے کریں، انتظار نہ کریں۔ شام کو پانی نہ لگائیں۔"}},
+    "root": {
+        "actives": ["Thiophanate", "Metalaxyl", "Fosetyl"], "phi": 14, "water": 120,
+        "what": {
+            "en": "The root or stem is rotting, so the plant cannot take water and dries up.",
+            "roman": "Jar ya tana gal raha hai, is liye pauda pani nahi le pata aur sookh jata hai.",
+            "ur": "جڑ یا تنا گل رہا ہے، اس لیے پودا پانی نہیں لے پاتا اور سوکھ جاتا ہے۔"},
+        "how": {
+            "en": "Pull out one plant and check the root first. Stop extra water, then put the medicine near the root.",
+            "roman": "Pehle aik pauda ukhaar kar jar dekhein. Zyada pani band karein, phir dawai jar ke qareeb dalein.",
+            "ur": "پہلے ایک پودا اکھاڑ کر جڑ دیکھیں۔ زیادہ پانی بند کریں، پھر دوا جڑ کے قریب ڈالیں۔"}},
+    "nutrition": {
+        "actives": ["Zinc", "Boron"], "phi": 0, "water": 100,
+        "what": {
+            "en": "This looks like a lack of plant food, or stress from another spray. It is not always a disease.",
+            "roman": "Yeh khurak ki kami ya kisi aur spray ka asar lagta hai. Yeh hamesha beemari nahi hoti.",
+            "ur": "یہ خوراک کی کمی یا کسی اور سپرے کا اثر لگتا ہے۔ یہ ہمیشہ بیماری نہیں ہوتی۔"},
+        "how": {
+            "en": "First check under the leaves for insects. If there are none, spray the plant food in cool hours.",
+            "roman": "Pehle pattay ke neeche keera dekh lein. Agar keera na ho to thanday waqt khurak wala spray karein.",
+            "ur": "پہلے پتے کے نیچے کیڑا دیکھ لیں۔ اگر کیڑا نہ ہو تو ٹھنڈے وقت خوراک والا سپرے کریں۔"}},
+    "leaf_fungus": {
+        "actives": ["Azoxystrobin", "Tebuconazole", "Thiophanate"], "phi": 14, "water": 100,
+        "what": {
+            "en": "A fungal disease that makes spots or patches on the leaves.",
+            "roman": "Yeh phaphoondi hai jo pattay par dhabbay banati hai.",
+            "ur": "یہ پھپھوندی ہے جو پتے پر دھبے بناتی ہے۔"},
+        "how": {
+            "en": "Remove badly affected leaves, then spray. Check again after 10 days.",
+            "roman": "Zyada kharab pattay hata dein, phir spray karein. 10 din baad dobara dekhein.",
+            "ur": "زیادہ خراب پتے ہٹا دیں، پھر سپرے کریں۔ 10 دن بعد دوبارہ دیکھیں۔"}},
+}
 
-def _classify_condition_rule(crop: str, condition: str) -> dict[str, Any]:
-    cond_l = condition.lower()
-    crop_l = crop.lower()
+# First match wins. A problem that matches nothing is "unknown" and gets no medicine.
+_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("healthy", ("healthy",)),
+    ("mite", ("mite",)),
+    ("sucking", ("whitefly", "white fly", "aphid", "jassid", "thrips", "mealybug", "mealy bug", "hopper")),
+    ("chewing", ("worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi")),
+    ("virus", ("virus", "viral", "mosaic", "curl", "tungro", "greening")),
+    ("bacterial", ("bacterial", "canker", "moko", "xanthomonas")),
+    ("rust", ("rust", "blast", "smut", "scald")),
+    ("late_blight", ("downy", "downey", "late blight")),
+    ("nutrition", ("deficiency", "herbicide", "reddening", "variegation", "yellowing", "yellow leaf")),
+    ("leaf_fungus", ("spot", "blight", "mildew", "anthracnose", "sigatoka", "melanose", "scab", "mold", "mould", "septoria", "scorch", "blotch",
+                     "esca", "cordana", "pestalotiopsis", "black rot")),
+    ("root", ("wilt", "rot", "damping", "die back", "panama")),
+]
 
-    if "healthy" in cond_l:
-        return {
-            "category": "Healthy Crop",
-            "severity": "None",
-            "problem_summary": f"Your {crop} crop appears healthy with no active foliar disease or pest damage detected.",
-            "urdu_summary": f"Aap ki {crop} ki fasal bilkul sehatmand nazar aa rahi hai. Kisi zahiri beemari ya keeray ka hamla nahi mila.",
-            "symptoms": "Uniform green foliage without necrotic spots, rust pustules, curling, or insect honeydew.",
-            "recommended_active_ingredients": ["Chelated Zn 6% + Boron 2% + NPK 18-18-18"],
-            "recommended_brands_pk": ["Zarkhez Foliar Zinc + Boron + NPK"],
-            "why_recommended": "No curative pesticide is required. A balanced Zinc/Boron + NPK foliar booster maintains vigor and higher yield.",
-            "dose_per_acre_value": 500,
-            "dose_per_acre_unit": "grams",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "1kg",
-            "application_method": "Preventive foliar nutrition only if the crop is entering flowering/grain-filling stage.",
-            "safety_precautions": "Monitor field edges weekly for early pest scouting before spraying any chemicals.",
-        }
 
-    # Mites
-    if "mite" in cond_l:
-        return {
-            "category": "Mite Infestation (Acaricide Required)",
-            "severity": "High",
-            "problem_summary": f"Mite infestation on {crop} feeds on cell sap from the underside of leaves, causing bronzing, stippling, webbing, and stunted growth.",
-            "urdu_summary": f"{crop} par chichri/mite (جوں/چچڑی) ka hamla hai jo pattay ke neechay se ras choosti hai jis se pattay peele ya tambay jaise ho jate hain.",
-            "symptoms": "Fine yellow/bronze speckling, upward/downward leaf curling, webbing under leaves.",
-            "recommended_active_ingredients": ["Abamectin 1.8% EC", "Diafenthiuron 500 SC"],
-            "recommended_brands_pk": ["Vertimec 1.8% EC", "Polo 500 SC"],
-            "why_recommended": "Abamectin (Vertimec) has strong translaminar action that penetrates the leaf tissue to kill mites hiding on the underside where contact sprays miss.",
-            "dose_per_acre_value": 200,
-            "dose_per_acre_unit": "ml",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "250ml",
-            "application_method": "Use a hollow-cone nozzle directed toward the underside of leaves at 200 ml/acre in 100L water.",
-            "safety_precautions": "Avoid pyrethroids (can worsen mite outbreaks). Wear gloves/mask; PHI 7-14 days.",
-        }
+def problem_group(problem: str) -> str:
+    text = (problem or "").replace("_", " ").lower()
+    for group, words in _RULES:
+        if any(w in text for w in words):
+            return group
+    return "unknown"
 
-    # Sucking pests (Whitefly, Aphid, Jassid, Thrips, Mealybug)
-    if any(k in cond_l for k in ["whitefly", "aphid", "jassid", "thrips", "mealybug"]):
-        is_whitefly = "whitefly" in cond_l
-        return {
-            "category": "Sucking Insect Pest",
-            "severity": "High",
-            "problem_summary": (
-                f"{condition} on {crop} pierces leaves to suck sap, weakens the plant, secretes honeydew (causing black sooty mould), "
-                + ("and transmits Leaf Curl Virus." if is_whitefly else "and reduces boll/grain development.")
-            ),
-            "urdu_summary": (
-                f"{crop} par {condition} (ras choosne wala keera) ka hamla hai. Yeh patton se ras choosta hai aur "
-                + ("Leaf Curl Virus (patta maror) phailata hai." if is_whitefly else "fasal ki barhotari rokta hai.")
-            ),
-            "symptoms": "Yellowing or cupping leaves, sticky honeydew, tiny winged insects or nymphs on leaf undersides.",
-            "recommended_active_ingredients": (
-                ["Diafenthiuron 500 SC", "Flonicamid 50% WG", "Pyriproxyfen 10.8% EC", "Imidacloprid 20% SL"]
-                if is_whitefly
-                else ["Imidacloprid 20% SL", "Flonicamid 50% WG", "Diafenthiuron 500 SC"]
-            ),
-            "recommended_brands_pk": (
-                ["Polo 500 SC", "Ulala 50% WG", "Priority 10.8% EC"]
-                if is_whitefly
-                else ["Confidor 20% SL", "Ulala 50% WG", "Polo 500 SC"]
-            ),
-            "why_recommended": (
-                "Diafenthiuron (Polo) + Pyriproxyfen (Priority) kill both adult whiteflies and immature nymphs/eggs on the leaf underside, breaking the breeding cycle."
-                if is_whitefly
-                else "Imidacloprid / Flonicamid is systemic, moving through plant sap so every feeding aphid/jassid/thrips stops feeding immediately."
-            ),
-            "dose_per_acre_value": 200 if is_whitefly else 250,
-            "dose_per_acre_unit": "ml",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "500ml" if is_whitefly else "250ml",
-            "application_method": "Spray early morning or late evening when pests are less active, ensuring lower-leaf coverage.",
-            "safety_precautions": "Rotate insecticide chemical groups every spray to prevent resistance; PHI 14 days.",
-        }
 
-    # Chewing pests / Bollworms / Borers / Armyworms / Beetles / Weevil / Fly / Hispa
-    if any(k in cond_l for k in ["bollworm", "worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect"]):
-        return {
-            "category": "Chewing / Boring Insect Pest",
-            "severity": "High",
-            "problem_summary": f"{condition} damages {crop} by chewing foliage, boring into stems/bolls/cobs, or destroying fruiting parts, directly cutting yield.",
-            "urdu_summary": f"{crop} par {condition} (sundi / tana chhedak / keera) ka hamla hai jo patton, phoolon ya tandon ko kha kar paidawar kam karta hai.",
-            "symptoms": "Chewed leaf margins, pinholes in stems/bolls/cobs, frass pellets, or dead-heart shoots.",
-            "recommended_active_ingredients": [
-                "Chlorantraniliprole 20% SC",
-                "Emamectin Benzoate 1.9% EC",
-                "Thiamethoxam 20% + Chlorantraniliprole 20% WG",
-                "Lambda-Cyhalothrin 2.5% EC",
-            ],
-            "recommended_brands_pk": ["Coragen 20% SC", "Proclaim 1.9% EC", "Virtako 40% WG", "Karate 2.5% EC"],
-            "why_recommended": "Chlorantraniliprole (Coragen) and Emamectin (Proclaim) give targeted larvicidal knockdown + 14-21 days residual protection without flaring whiteflies.",
-            "dose_per_acre_value": 50 if "borer" not in cond_l else 40,
-            "dose_per_acre_unit": "ml" if "borer" not in cond_l else "grams",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "60ml" if "borer" not in cond_l else "40g",
-            "application_method": "Apply at early larval stage in 100L water/acre targeting whorl, stems, or fruiting bolls.",
-            "safety_precautions": "Wear protective mask/gloves during mixing; observe 7-14 days pre-harvest interval.",
-        }
+# ── Chemicals ───────────────────────────────────────────────────────────────
+_NOT_CHEMICALS = {
+    "methyl", "benzoate", "chelated", "granules", "liquid", "powder", "active", "ingredient", "technical", "hydrochloride", "sodium",
+    "acid", "amino", "acids", "foliar", "water", "soluble", "emulsion", "concentrate", "suspension", "aluminium", "oxychloride",
+    "hydroxide", "sulphate", "sulfate",
+}
 
-    # Viral / Vector-borne diseases (CLCuV, TYLCV, Chili Leaf Curl, Mosaic, Tungro, Citrus Greening)
-    if any(k in cond_l for k in ["virus", "viral", "mosaic", "curl", "tungro", "greening"]):
-        return {
-            "category": "Viral / Vector-Transmitted Disease",
-            "severity": "High",
-            "problem_summary": (
-                f"{condition} in {crop} is spread by sap-sucking insect vectors (whitefly, aphids, or psyllids). "
-                "Viruses have no direct chemical cure once inside the plant, so immediate vector control + plant immunity nutrition is essential to stop field spread."
-            ),
-            "urdu_summary": (
-                f"{crop} mein {condition} (patta maror / virus) ki alamat hain. Virus ka seedha ilaj nahi hota, lekin ise phailane wali safed makhi/tela ko foran spray se rokna aur zinc/micronutrients dena zaroori hai."
-            ),
-            "symptoms": "Upward/downward leaf curling, vein thickening/clearing, mosaic mottling, stunted plant tops.",
-            "recommended_active_ingredients": [
-                "Diafenthiuron 500 SC",
-                "Flonicamid 50% WG",
-                "Imidacloprid 20% SL",
-                "Chelated Zn 6% + Boron 2% + NPK 18-18-18",
-            ],
-            "recommended_brands_pk": ["Polo 500 SC", "Ulala 50% WG", "Confidor 20% SL", "Zarkhez Foliar Zinc + Boron + NPK"],
-            "why_recommended": "Controlling the whitefly/aphid vector immediately stops the virus from spreading to healthy plants, while chelated Zinc + Boron helps unaffected shoots recover vigor.",
-            "dose_per_acre_value": 200,
-            "dose_per_acre_unit": "ml",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "500ml",
-            "application_method": "Rogue out heavily infected plants first, then spray vector insecticide + foliar Zinc/NPK separately.",
-            "safety_precautions": "Disinfect tools between plants and control field weeds that harbor whiteflies.",
-        }
 
-    # Bacterial diseases (Canker, Bacterial Spot, Bacterial Blight, Bacterial Wilt, Moko)
-    if any(k in cond_l for k in ["bacterial", "canker", "moko", "xanthomonas"]):
-        return {
-            "category": "Bacterial Disease",
-            "severity": "High",
-            "problem_summary": f"{condition} in {crop} is a bacterial infection spreading rapidly through rain splash, irrigation water, and pruning wounds.",
-            "urdu_summary": f"{crop} par {condition} (jaraasimi beemari) ka hamla hai jo barish ya pani ke zariye tezi se phailti hai. Is ke liye Copper-based bactericide best rehta hai.",
-            "symptoms": "Water-soaked lesions with yellow halos, corky raised canker spots, or sudden bacterial leaf blight/ooze.",
-            "recommended_active_ingredients": ["Copper Oxychloride 50% WP"],
-            "recommended_brands_pk": ["Cobox 50% WP (Copper Oxychloride)"],
-            "why_recommended": "Copper Oxychloride releases copper ions that disrupt bacterial cell proteins and prevent lesions from spreading to new leaves and fruit.",
-            "dose_per_acre_value": 500,
-            "dose_per_acre_unit": "grams",
-            "water_liters_per_acre": 120,
-            "default_pack_size": "500g",
-            "application_method": "Spray 500g in 120L water/acre before or right after rain/irrigation; avoid field work when leaves are wet.",
-            "safety_precautions": "Do not spray in extreme midday heat (>38°C); do not mix with strongly acidic products.",
-        }
+def chemicals(text: str) -> set[str]:
+    """{'tebuconazole', 'trifloxystrobin'}: chemical names only, without strengths and formulation words."""
+    words = set(re.findall(r"[a-z]{4,}", (text or "").lower())) - _NOT_CHEMICALS
+    if re.search(r"\bzn\b", (text or "").lower()):
+        words.add("zinc")
+    return words
 
-    # Rusts, Blast, Smuts (Cereal/Sugarcane/Groundnut fungal priority)
-    if any(k in cond_l for k in ["rust", "blast", "smut", "scald"]):
-        return {
-            "category": "Fungal Disease (Rust / Blast / Smut)",
-            "severity": "High",
-            "problem_summary": f"{condition} on {crop} destroys photosynthetic leaf area and starves grain/cane filling, causing severe yield loss if not sprayed promptly.",
-            "urdu_summary": f"{crop} par {condition} (zung / jhulsa / kangiari) ka hamla hai. Waqt par systemic fungicide spray na karne se dana kamzor reh jata hai.",
-            "symptoms": "Yellow/orange/brown powdery rust pustules in stripes or scattered spots, spindle blast lesions, or blackened smutted ears.",
-            "recommended_active_ingredients": [
-                "Tebuconazole 50% + Trifloxystrobin 25% WG",
-                "Propiconazole 25% EC",
-                "Azoxystrobin 20% + Difenoconazole 12.5% SC",
-            ],
-            "recommended_brands_pk": ["Nativo 75% WG", "Tilt 25% EC", "Amistar Top 32.5% SC"],
-            "why_recommended": "Dual-mode systemic fungicides (Tebuconazole + Trifloxystrobin or Propiconazole) stop spore germination AND eradicate active mycelium inside the leaf.",
-            "dose_per_acre_value": 65 if "blast" in cond_l or "wheat" in crop_l else 200,
-            "dose_per_acre_unit": "grams" if "blast" in cond_l or "wheat" in crop_l else "ml",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "100g" if "blast" in cond_l or "wheat" in crop_l else "250ml",
-            "application_method": "Spray evenly across the upper canopy in 100L water/acre using a fine flat-fan nozzle.",
-            "safety_precautions": "Respect 21-day pre-harvest interval; rotate triazole/strobilurin groups if a second spray is needed.",
-        }
 
-    # Downy Mildew & Late Blight (Oomycetes)
-    if any(k in cond_l for k in ["downy", "downey", "late blight", "late_blight"]):
-        return {
-            "category": "Oomycete Fungal Disease (Downy Mildew / Late Blight)",
-            "severity": "Critical",
-            "problem_summary": f"{condition} on {crop} spreads explosively in cool, humid, or foggy weather and can destroy the crop within days without systemic anti-oomycete treatment.",
-            "urdu_summary": f"{crop} par {condition} (pichheta jhulsa / downy mildew) ka khatarnak hamla hai jo nami aur thandak mein bohat tezi se phailta hai.",
-            "symptoms": "Water-soaked dark patches on leaves/stems with whitish fungal growth underneath in morning dew.",
-            "recommended_active_ingredients": ["Metalaxyl-M 4% + Mancozeb 64% WP", "Azoxystrobin 20% + Difenoconazole 12.5% SC"],
-            "recommended_brands_pk": ["Ridomil Gold 68% WP", "Amistar Top 32.5% SC"],
-            "why_recommended": "Metalaxyl-M provides systemic curative action inside plant tissue while Mancozeb creates a protective barrier against new zoospores.",
-            "dose_per_acre_value": 250,
-            "dose_per_acre_unit": "grams",
-            "water_liters_per_acre": 120,
-            "default_pack_size": "250g",
-            "application_method": "Spray 250g/acre in 120L water thoroughly; repeat after 7-10 days if fog/rain persists.",
-            "safety_precautions": "Avoid excessive nitrogen fertilizer and overhead evening irrigation; PHI 7-14 days.",
-        }
+def _strengths(text: str) -> tuple[str, ...]:
+    return tuple(sorted(re.findall(r"\d+(?:\.\d+)?", text or "")))
 
-    # Wilt, Root Rot, Damping-Off, Drying / Sukhna, Red Rot, Die Back, Ear Rot, Black Rot, Panama, Scab, Gray Mold
-    if any(k in cond_l for k in [
-        "wilt", "rot", "damping", "sukhi", "sookh", "sukha", "dry", "murjha", "ukhera",
-        "galan", "die back", "die_back", "panama", "scab", "mold", "mould",
-    ]):
-        is_leafy_veg = any(v in crop_l for v in ["spinach", "palak", "mustard", "saag", "coriander", "dhania", "mint", "podina", "lettuce"])
-        return {
-            "category": "Fungal Wilt / Root Rot / Damping-Off",
-            "severity": "High",
-            "problem_summary": (
-                f"{condition} in {crop} is commonly caused by soil-borne root/collar fungi (Pythium, Rhizoctonia, or Fusarium root rot / wilt), "
-                "often triggered by over-irrigation, poor drainage, or high soil salinity, blocking water uptake so plants dry and wilt daily."
-            ),
-            "urdu_summary": (
-                f"{crop} mein {condition} (jar galan / ukhera / damping-off ya pani ke rukao ki wajah se fasal ka sookhna) ka masla hai. "
-                "Jaron mein phaphundi lagne se pauda zameen se pani aur khurak nahi le pata aur rozana sookhta jata hai."
-            ),
-            "symptoms": "Brown/black sunken roots or collar base when pulled up, progressive yellowing and drying of plants in patches, wilting despite moist soil.",
-            "recommended_active_ingredients": [
-                "Metalaxyl-M 4% + Mancozeb 64% WP",
-                "Thiophanate Methyl 70% WP",
-                "Fosetyl-Aluminium 80% WP",
-                "Azoxystrobin 20% + Difenoconazole 12.5% SC",
-            ],
-            "recommended_brands_pk": [
-                "Ridomil Gold 68% WP",
-                "Topsin-M 70% WP",
-                "Aliette 80% WP",
-                "Amistar Top 32.5% SC",
-            ],
-            "why_recommended": (
-                "Metalaxyl-M + Mancozeb (Ridomil Gold) and Fosetyl-Al (Aliette) control Pythium/oomycete damping-off & wet root rot, while Thiophanate Methyl (Topsin-M) arrests Fusarium wilt and Rhizoctonia collar rot at the root zone."
-            ),
-            "dose_per_acre_value": 250 if is_leafy_veg else 400,
-            "dose_per_acre_unit": "grams",
-            "water_liters_per_acre": 120,
-            "default_pack_size": "250g" if is_leafy_veg else "400g",
-            "application_method": (
-                "Apply as a coarse collar/root-zone spray or light irrigation drench (120-150L water/acre). "
-                "Stop heavy flood irrigation, improve field drainage, pause raw Urea temporarily, and remove severely rotted plants."
-            ),
-            "safety_precautions": (
-                "Leafy-vegetable alert: Strictly wait at least 10-14 days (Pre-Harvest Interval) before cutting/harvesting leaves for kitchen/market consumption, and wash produce thoroughly."
-                if is_leafy_veg
-                else "Avoid waterlogging for 4-5 days after drench/spray; observe 14-day pre-harvest interval (PHI)."
-            ),
-        }
 
-    # Herbicide damage / Nutritional deficiency / Leaf reddening / Yellowing / Variegation
-    if any(k in cond_l for k in ["deficiency", "herbicide", "reddening", "variegation", "yellowing", "yellow leaf"]):
-        return {
-            "category": "Nutritional / Physiological Stress",
-            "severity": "Medium",
-            "problem_summary": f"{condition} in {crop} indicates micronutrient imbalance (Zinc/Magnesium/Nitrogen/Boron) or chemical/herbicide phytotoxicity rather than an infectious fungus.",
-            "urdu_summary": f"{crop} mein {condition} (khuraki kami ya spray stress) ki alamat hain. Is mein fungicide ke bajaye Chelated Zinc, Boron aur NPK foliar spray behtareen ilaj hai.",
-            "symptoms": "Interveinal chlorosis, leaf margin reddening/bronzing, or distorted shoots after herbicide drift.",
-            "recommended_active_ingredients": ["Chelated Zn 6% + Boron 2% + NPK 18-18-18"],
-            "recommended_brands_pk": ["Zarkhez Foliar Zinc + Boron + NPK"],
-            "why_recommended": "Chelated Zinc, Boron, and Amino Acid/NPK foliar nutrition restores chlorophyll synthesis and helps stressed plants bounce back within 5-7 days.",
-            "dose_per_acre_value": 500,
-            "dose_per_acre_unit": "grams",
-            "water_liters_per_acre": 100,
-            "default_pack_size": "1kg",
-            "application_method": "Foliar spray 500g in 100L water/acre during cool hours; ensure light irrigation if soil is dry.",
-            "safety_precautions": "Never tank-mix with strong herbicides; flush sprayer tank cleanly before spraying.",
-        }
+def _label_dose(active: str) -> tuple[float, str] | None:
+    """Dose from the sample catalog, only for exactly the same chemical and strength."""
+    names, strength = chemicals(active), _strengths(active)
+    if not names or not strength:
+        return None
+    for p in DEFAULT_AGRONOMY_CATALOG:
+        if chemicals(p["activeIngredient"]) == names and _strengths(p["activeIngredient"]) == strength:
+            return float(p["dosePerAcreValue"]), str(p["dosePerAcreUnit"])
+    return None
 
-    # General Fungal Leaf Spots / Blights / Powdery Mildew / Anthracnose / Sigatoka / Melanose
+
+def _as_date(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def stock_flags(item: dict[str, Any]) -> dict[str, Any]:
+    """Worked out here from the date itself, never trusted from the caller."""
+    now, expiry = datetime.now(timezone.utc), _as_date(item.get("expiryDate"))
+    expired = bool(expiry and expiry < now)
     return {
-        "category": "Fungal Leaf Spot / Blight / Mildew",
-        "severity": "Medium-High",
-        "problem_summary": f"{condition} on {crop} causes necrotic leaf spots, blighting, or powdery fungal patches that reduce photosynthesis and crop quality.",
-        "urdu_summary": f"{crop} par {condition} (patton ke dhabbe / jhulsa / powdery mildew) ki phaphundi beemari hai jo paidawar mutasir karti hai.",
-        "symptoms": "Circular/irregular brown or black spots, concentric rings, powdery white patches, or premature leaf drop.",
-        "recommended_active_ingredients": [
-            "Azoxystrobin 20% + Difenoconazole 12.5% SC",
-            "Tebuconazole 50% + Trifloxystrobin 25% WG",
-            "Thiophanate Methyl 70% WP",
-        ],
-        "recommended_brands_pk": ["Amistar Top 32.5% SC", "Nativo 75% WG", "Topsin-M 70% WP"],
-        "why_recommended": "Azoxystrobin + Difenoconazole (Amistar Top) combines protective strobilurin action on the leaf surface with curative systemic triazole activity inside the leaf.",
-        "dose_per_acre_value": 200,
-        "dose_per_acre_unit": "ml",
-        "water_liters_per_acre": 100,
-        "default_pack_size": "200ml",
-        "application_method": "Spray 200ml in 100-120L water/acre at first symptoms; repeat after 10-14 days if humidity stays high.",
-        "safety_precautions": "Remove badly infected lower leaves where practical; observe 14-day pre-harvest interval.",
+        "expired": expired,
+        "expiring": bool(expiry and not expired and expiry < now + timedelta(days=30)),
+        "low": float(item.get("quantity") or 0) <= float(item.get("lowStockThreshold") or 0),
+        "expiry": expiry.date().isoformat() if expiry else None,
     }
 
 
-def build_knowledge_base() -> dict[str, dict[str, Any]]:
-    if not LABELS_PATH.exists():
-        return {}
-    with open(LABELS_PATH, "r", encoding="utf-8") as f:
-        labels = json.load(f)
-
-    kb: dict[str, dict[str, Any]] = {}
-    for cid_str, raw_label in labels.items():
-        parsed = parse_class_label(raw_label)
-        rule = _classify_condition_rule(parsed["crop"], parsed["condition"])
-        kb[raw_label] = {
-            "class_id": int(cid_str),
-            **parsed,
-            **rule,
-        }
-    return kb
+def _same(a: str, b: str) -> bool:
+    norm = lambda s: re.sub(r"[^a-z]+", "", s.lower())
+    return norm(a) == norm(b)
 
 
-AGRONOMY_KB: dict[str, dict[str, Any]] = build_knowledge_base()
+def find_medicines(crop: str, problem: str, inventory: list[dict[str, Any]], area_value: float, area_unit: str) -> list[dict[str, Any]]:
+    """Products on the shelf that really fit, best first.
 
-
-def get_kb_entry(raw_label_or_crop: str, disease: str | None = None) -> dict[str, Any]:
-    if raw_label_or_crop in AGRONOMY_KB:
-        return AGRONOMY_KB[raw_label_or_crop]
-
-    # Fuzzy match by crop + disease
-    query_crop = (raw_label_or_crop or "").strip().lower()
-    query_dis = (disease or "").strip().lower()
-
-    best_entry = None
-    best_score = -1
-    for entry in AGRONOMY_KB.values():
-        ecrop = entry["crop"].lower()
-        edis = entry["condition"].lower()
-        raw_l = entry["raw_label"].lower()
-        score = 0
-        if query_crop and (query_crop in ecrop or ecrop in query_crop):
-            score += 3
-        if query_dis and (query_dis in edis or edis in query_dis or query_dis in raw_l):
-            score += 5
-        if score > best_score and score >= 5:
-            best_score = score
-            best_entry = entry
-
-    if best_entry:
-        return best_entry
-
-    # Synthesize on the fly if user queries a custom crop+disease pair not literally in labels.json
-    crop_title = (raw_label_or_crop or "Crop").strip().title()
-    dis_title = (disease or "General Disease").strip().title()
-    return {
-        "class_id": None,
-        "raw_label": f"{crop_title}___{dis_title}",
-        "crop": crop_title,
-        "condition": dis_title,
-        "is_healthy": "healthy" in dis_title.lower(),
-        "display_name": f"{crop_title} — {dis_title}",
-        **_classify_condition_rule(crop_title, dis_title),
-    }
-
-
-def _tokens(text: str) -> set[str]:
-    return {t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if len(t) >= 3}
-
-
-def match_inventory_for_kb(
-    kb_entry: dict[str, Any],
-    inventory_items: list[dict[str, Any]],
-    area_value: float = 1.0,
-    area_unit: str = "killa",
-) -> dict[str, Any]:
-    """Matches live branch Inventory items against an agronomic diagnosis and computes exact killa/acre dosages."""
-    crop = kb_entry["crop"]
-    condition = kb_entry["condition"]
-    raw_label = kb_entry["raw_label"]
-    rec_actives = kb_entry.get("recommended_active_ingredients", [])
-    rec_brands = kb_entry.get("recommended_brands_pk", [])
-
-    crop_l = crop.lower()
-    cond_tokens = _tokens(condition)
-    raw_l = raw_label.lower()
-    active_tokens = set()
-    for a in rec_actives:
-        active_tokens |= _tokens(a)
-    brand_tokens = set()
-    for b in rec_brands:
-        brand_tokens |= _tokens(b)
-
-    in_stock_matches: list[dict[str, Any]] = []
-    out_of_stock_matches: list[dict[str, Any]] = []
-
-    for item in inventory_items or []:
-        if item.get("isActive") is False:
+    A product fits when its active ingredient is one we recommend for this problem, or when the shop saved
+    exactly this problem on the product. Sharing a common word like "leaf" is not enough.
+    """
+    group = problem_group(problem)
+    if group in ("healthy", "unknown"):
+        return []
+    info = GROUPS[group]
+    found = []
+    for item in inventory:
+        flags, qty = stock_flags(item), float(item.get("quantity") or 0)
+        if item.get("isActive") is False or flags["expired"] or qty <= 0:
             continue
-        if item.get("isExpired") is True:
+        active = str(item.get("activeIngredient") or item.get("chemicalType") or "")
+        names = chemicals(active) or chemicals(str(item.get("productName") or ""))
+        rank = next((i for i, a in enumerate(info["actives"]) if chemicals(a) & names), None)
+        labelled = any(_same(str(t), problem) for t in item.get("targetIssues") or [])
+        if rank is None and not labelled:
             continue
 
-        pname = str(item.get("productName") or "")
-        chem = str(item.get("activeIngredient") or item.get("chemicalType") or "")
-        ptype = str(item.get("productType") or "")
-        notes = str(item.get("notes") or "")
-        t_crops = [str(c).lower() for c in (item.get("targetCrops") or [])]
-        t_issues = [str(i).lower() for i in (item.get("targetIssues") or [])]
+        crops = [str(c) for c in item.get("targetCrops") or []]
+        crop_ok = not crops or any(_same(c, crop) for c in crops)
 
-        score = 0
-        reasons: list[str] = []
+        saved = (float(item.get("dosePerAcreValue") or 0), str(item.get("dosePerAcreUnit") or ""))
+        source = "shop" if saved[0] > 0 and saved[1] else None
+        dose = saved if source else _label_dose(active)
+        if dose and not source:
+            source = "guide"
+        price = float(item.get("salePricePerUnit") or 0)
+        sums = calculate(dose[0], dose[1], item.get("packagingSize"), item.get("unit"), price, area_value, area_unit, info["water"]) if dose else None
 
-        # 1. Explicit targetIssues tag match
-        issue_blob = " ".join(t_issues)
-        if raw_l in t_issues or any(tok in issue_blob for tok in cond_tokens):
-            score += 45
-            reasons.append(f"Labeled for {condition}")
+        label_phi = [int(n) for m in re.findall(r"PHI[^0-9]{0,12}([\d\- ]+)", str(item.get("safetyNotes") or "")) for n in re.findall(r"\d+", m)]
+        found.append({
+            "inventory_id": str(item.get("_id") or ""),
+            "name": item.get("productName") or "",
+            "company": item.get("companyName") or "",
+            "active": active,
+            "pack": item.get("packagingSize") or "",
+            "unit": item.get("unit") or "pcs",
+            "stock": qty,
+            "price": price,
+            "expiry": flags["expiry"] if flags["expiring"] else None,
+            "crop_ok": crop_ok,
+            "dose": sums,
+            "dose_source": source if sums else None,
+            "enough": bool(sums and sums["packs"] is not None and qty >= sums["packs"]),
+            "phi": max([info["phi"], *label_phi]),
+            "_rank": (not crop_ok, not labelled, rank if rank is not None else 99),
+        })
+    # The right medicine comes first. Stock only decides between equally good ones.
+    found.sort(key=lambda m: (m["_rank"][0], m["_rank"][1], not m["enough"], m["_rank"][2], -m["stock"]))
+    for m in found:
+        del m["_rank"]
+    return found
 
-        # 2. Target crop match
-        if any(crop_l in c or c in crop_l for c in t_crops):
-            score += 20
-            reasons.append(f"Approved for {crop}")
 
-        # 3. Active ingredient / chemicalType match
-        chem_tokens = _tokens(chem)
-        shared_chem = {t for t in chem_tokens if t in active_tokens and t not in {"500", "250", "100", "200"}}
-        if shared_chem:
-            score += 40
-            reasons.append(f"Contains recommended active ingredient ({chem})")
-
-        # 4. Brand / product name match
-        name_tokens = _tokens(pname)
-        if name_tokens & brand_tokens:
-            score += 35
-            reasons.append("Exact recommended brand")
-
-        # 5. Notes / productType fallback
-        if any(tok in notes.lower() or tok in ptype.lower() for tok in cond_tokens):
-            score += 15
-            reasons.append("Matched product category/notes")
-
-        if score < 25:
-            continue
-
-        qty = float(item.get("quantity") or 0)
-        sale_price = float(item.get("salePricePerUnit") or item.get("salePrice") or 0)
-        pack_size = str(item.get("packagingSize") or "")
-        inv_unit = str(item.get("unit") or "bottles")
-
-        # Use product's own stored dose if configured, otherwise fallback to Agronomy KB standard dose
-        dose_val = float(item.get("dosePerAcreValue") or 0) or float(kb_entry.get("dose_per_acre_value") or 200)
-        dose_unit = str(item.get("dosePerAcreUnit") or "") or str(kb_entry.get("dose_per_acre_unit") or "ml")
-
-        dosage_calc = calculate_dosage(
-            product_name=pname,
-            dose_per_acre_value=dose_val,
-            dose_per_acre_unit=dose_unit,
-            packaging_size=pack_size or kb_entry.get("default_pack_size", "500ml"),
-            sale_price_per_unit=sale_price,
-            available_quantity=qty,
-            inventory_unit=inv_unit,
-            area_value=area_value,
-            area_unit=area_unit,
-            water_liters_per_acre=float(kb_entry.get("water_liters_per_acre") or 100.0),
-        )
-
-        enriched = {
-            "inventory_id": str(item.get("_id") or item.get("id") or ""),
-            "product_name": pname,
-            "company_name": item.get("companyName") or "",
-            "active_ingredient": chem or "Not specified",
-            "product_type": ptype or "Agri Input",
-            "packaging_size": pack_size or "Standard",
-            "unit": inv_unit,
-            "quantity_in_stock": qty,
-            "sale_price_per_unit": sale_price,
-            "expiry_date": item.get("expiryDate"),
-            "match_score": score,
-            "recommendation_reasons": reasons,
-            "why_best": item.get("applicationMethod") or kb_entry.get("why_recommended"),
-            "safety_notes": item.get("safetyNotes") or kb_entry.get("safety_precautions"),
-            "dosage": dosage_calc,
-        }
-
-        if qty > 0:
-            in_stock_matches.append(enriched)
-        else:
-            out_of_stock_matches.append(enriched)
-
-    in_stock_matches.sort(
-        key=lambda x: (
-            not bool(x["dosage"]["in_stock_sufficient"]),
-            -x["match_score"],
-            -x["quantity_in_stock"],
-        )
-    )
-    out_of_stock_matches.sort(key=lambda x: -x["match_score"])
-
-    ref_chem_name = (rec_actives[0] if rec_actives else "Standard Recommended Active Ingredient")
-    ref_dosage = calculate_dosage(
-        product_name=ref_chem_name,
-        dose_per_acre_value=float(kb_entry.get("dose_per_acre_value") or 200),
-        dose_per_acre_unit=str(kb_entry.get("dose_per_acre_unit") or "ml"),
-        packaging_size=str(kb_entry.get("default_pack_size") or "250ml"),
-        sale_price_per_unit=0.0,
-        available_quantity=None,
-        inventory_unit="packs",
-        area_value=area_value,
-        area_unit=area_unit,
-        water_liters_per_acre=float(kb_entry.get("water_liters_per_acre") or 100.0),
-    )
-
-    general_prescription = {
-        "crop": crop,
-        "condition": condition,
-        "category": kb_entry.get("category"),
-        "recommended_active_ingredients": rec_actives,
-        "market_reference_brands_pk": rec_brands,
-        "why_recommended": kb_entry.get("why_recommended"),
-        "reference_dosage_for_land": {
-            "primary_chemical": ref_chem_name,
-            "dose_per_acre": f"{kb_entry.get('dose_per_acre_value')} {kb_entry.get('dose_per_acre_unit')}/acre",
-            "input_area_value": ref_dosage["input_area_value"],
-            "input_area_unit": ref_dosage["input_area_unit"],
-            "area_in_acres": ref_dosage["area_in_acres"],
-            "total_chemical_needed": ref_dosage["total_dose_display"],
-            "water_liters_required": ref_dosage["water_liters_required"],
-            "spray_tanks_20l": ref_dosage["spray_tanks_20l"],
-            "reference_pack_size": kb_entry.get("default_pack_size"),
-            "reference_packs_needed": ref_dosage["packs_required"],
-        },
-        "application_and_cultural_care": kb_entry.get("application_method"),
-        "safety_and_phi": kb_entry.get("safety_precautions"),
-    }
-
-    return {
-        "best_in_stock": in_stock_matches[0] if in_stock_matches else None,
-        "in_stock_alternatives": in_stock_matches[:6],
-        "out_of_stock_matches": out_of_stock_matches[:3],
-        "has_live_stock_match": len(in_stock_matches) > 0,
-        "general_prescription": general_prescription,
-    }
+def market_options(problem: str) -> list[dict[str, str]]:
+    """Known brands to order when the shop has nothing for this problem."""
+    info = GROUPS.get(problem_group(problem))
+    if not info:
+        return []
+    out = []
+    for active in info["actives"]:
+        for p in DEFAULT_AGRONOMY_CATALOG:
+            if chemicals(active) & chemicals(p["activeIngredient"]) and p["productName"] not in [o["name"] for o in out]:
+                out.append({"name": p["productName"], "active": p["activeIngredient"]})
+                break
+    return out[:3]

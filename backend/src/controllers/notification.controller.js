@@ -30,6 +30,7 @@ exports.markRead = async (req, res) => {
 exports.markAllRead = async (req, res) => {
   try {
     const filter = { isRead: false };
+    if (req.branchId) filter.branchId = req.branchId;
     if (req.query.category) filter.category = req.query.category;
     await Notification.updateMany(filter, { isRead: true });
     res.json({ success: true, message: 'Marked as read.' });
@@ -49,6 +50,7 @@ exports.deleteNotification = async (req, res) => {
 exports.clearAll = async (req, res) => {
   try {
     const filter = { isRead: true };
+    if (req.branchId) filter.branchId = req.branchId;
     if (req.query.category) filter.category = req.query.category;
     await Notification.deleteMany(filter);
     res.json({ success: true, message: 'Cleared read notifications.' });

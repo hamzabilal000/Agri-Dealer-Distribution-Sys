@@ -3,6 +3,9 @@ const StockLog = require('../models/StockLog');
 const Payable = require('../models/Payable');
 const Notification = require('../models/Notification');
 const Company = require('../models/Company');
+const { moveStock, withStockFlags } = require('../services/stock.service');
+const { sendError } = require('../utils/httpError');
+const { escapeRegex } = require('../utils/text');
 
 // @desc    Get all inventory items
 // @route   GET /api/inventory
@@ -16,7 +19,7 @@ exports.getInventory = async (req, res) => {
       expired,
       expiringSoon,
       page = 1,
-      limit = 50,
+      limit = 2000,
       sortBy = 'createdAt',
       sortOrder = 'desc',
     } = req.query;
@@ -25,36 +28,32 @@ exports.getInventory = async (req, res) => {
     if (req.branchId) query.branchId = req.branchId;
 
     if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
       query.$or = [
-        { productName: { $regex: search, $options: 'i' } },
-        { chemicalType: { $regex: search, $options: 'i' } },
-        { companyName: { $regex: search, $options: 'i' } },
-        { batchNumber: { $regex: search, $options: 'i' } },
+        { productName: rx },
+        { chemicalType: rx },
+        { companyName: rx },
+        { batchNumber: rx },
       ];
     }
 
     if (company) query.company = company;
-    if (chemicalType) query.chemicalType = { $regex: chemicalType, $options: 'i' };
+    if (chemicalType) query.chemicalType = { $regex: escapeRegex(chemicalType), $options: 'i' };
 
     let items = await Inventory.find(query)
       .populate('company', 'name')
       .sort({ [sortBy]: sortOrder === 'desc' ? -1 : 1 })
-      .lean({ virtuals: true });
+      .lean();
+    items = items.map(withStockFlags);
 
-    // Post-query filters for virtuals
     if (lowStock === 'true') {
-      items = items.filter((item) => item.quantity <= item.lowStockThreshold);
+      items = items.filter((item) => item.isLowStock);
     }
     if (expired === 'true') {
-      items = items.filter((item) => item.expiryDate && new Date() > new Date(item.expiryDate));
+      items = items.filter((item) => item.isExpired);
     }
     if (expiringSoon === 'true') {
-      const thirtyDays = 30 * 24 * 60 * 60 * 1000;
-      items = items.filter((item) => {
-        if (!item.expiryDate) return false;
-        const expDate = new Date(item.expiryDate);
-        return expDate > new Date() && expDate - new Date() < thirtyDays;
-      });
+      items = items.filter((item) => item.isExpiringSoon);
     }
 
     const total = items.length;
@@ -175,54 +174,40 @@ exports.updateInventory = async (req, res) => {
       }
     }
 
-    // Capture old values for comparison
-    const oldPurchaseMode = existing.purchaseMode;
-    const oldPricePerUnit = existing.purchasePricePerUnit || existing.purchasePrice || 0;
+    const oldPrice = existing.purchasePricePerUnit || 0;
     const oldQty = existing.quantity;
-    const oldTotalCost = oldPricePerUnit * oldQty;
 
-    const item = await Inventory.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true,
-    });
+    const { branchId, isActive, _id, ...changes } = req.body; // these are never changed from the edit form
+    const item = await Inventory.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true });
 
-    // Calculate new total cost
-    const newPricePerUnit = item.purchasePricePerUnit || item.purchasePrice || 0;
-    const newQty = item.quantity;
-    const newTotalCost = newPricePerUnit * newQty;
-    const newPurchaseMode = item.purchaseMode;
+    if (item.quantity !== oldQty) {
+      await StockLog.create({
+        inventory: item._id, company: item.company, productName: item.productName, companyName: item.companyName, type: 'ADJUSTMENT',
+        quantity: Math.abs(item.quantity - oldQty), previousQuantity: oldQty, newQuantity: item.quantity, reason: 'Edited in Inventory',
+        performedBy: req.user?.username || 'admin', branchId: item.branchId || null,
+      });
+    }
 
-    // ── Sync linked payable ──────────────────────────────────────
+    // ── Keep the linked company bill in step ──
+    // What we owe depends on what was BOUGHT, not on what is left on the shelf. So start from
+    // the quantity already billed and only add what this edit itself changed.
     const linkedPayable = await Payable.findOne({ inventory: item._id });
-
-    if (newPurchaseMode === 'credit' || newPurchaseMode === 'both') {
-      if (linkedPayable) {
-        // Update existing payable with new amount
-        const paidSoFar = linkedPayable.paidAmount || 0;
-        linkedPayable.amount = newTotalCost;
-        linkedPayable.companyName = newCompanyName;
-        linkedPayable.company = item.company;
-        linkedPayable.description = `Credit purchase: ${item.productName} - ${item.quantity} ${item.unit}`;
-        // Recalculate status
-        if (paidSoFar >= newTotalCost) linkedPayable.status = 'paid';
-        else if (paidSoFar > 0) linkedPayable.status = 'partial';
-        else linkedPayable.status = 'pending';
-        await linkedPayable.save();
-      } else {
-        // Create new payable (mode changed to credit)
-        await Payable.create({
-          company: item.company,
-          companyName: newCompanyName,
-          inventory: item._id,
-          amount: newTotalCost,
-          description: `Credit purchase: ${item.productName} - ${item.quantity} ${item.unit}`,
-        });
-      }
-    } else {
-      // Purchase mode is now debit — remove linked payable if exists and unpaid
-      if (linkedPayable && linkedPayable.paidAmount === 0) {
-        await Payable.findByIdAndDelete(linkedPayable._id);
-      }
+    const onCredit = ['credit', 'both'].includes(item.purchaseMode);
+    if (onCredit && linkedPayable) {
+      const billedQty = oldPrice > 0 ? linkedPayable.amount / oldPrice : oldQty;
+      const paidSoFar = linkedPayable.paidAmount || 0;
+      linkedPayable.amount = Math.max(paidSoFar, Math.round((billedQty + item.quantity - oldQty) * item.purchasePricePerUnit * 100) / 100);
+      linkedPayable.companyName = newCompanyName;
+      linkedPayable.company = item.company;
+      linkedPayable.status = paidSoFar >= linkedPayable.amount ? 'paid' : paidSoFar > 0 ? 'partial' : 'pending';
+      await linkedPayable.save();
+    } else if (onCredit) {
+      await Payable.create({
+        company: item.company, companyName: newCompanyName, inventory: item._id, amount: item.purchasePricePerUnit * item.quantity,
+        description: `Credit purchase: ${item.productName} - ${item.quantity} ${item.unit}`, branchId: item.branchId || null,
+      });
+    } else if (linkedPayable && linkedPayable.paidAmount === 0) {
+      await Payable.findByIdAndDelete(linkedPayable._id);
     }
 
     res.status(200).json({
@@ -239,7 +224,8 @@ exports.updateInventory = async (req, res) => {
 // @route   DELETE /api/inventory/:id
 exports.deleteInventory = async (req, res) => {
   try {
-    const item = await Inventory.findByIdAndDelete(req.params.id);
+    // Hidden, not erased: old bills and stock history still point to it
+    const item = await Inventory.findOneAndUpdate({ _id: req.params.id, isActive: true }, { isActive: false });
     if (!item) {
       return res.status(404).json({ success: false, message: 'Inventory item not found.' });
     }
@@ -256,40 +242,12 @@ exports.deleteInventory = async (req, res) => {
 // @route   POST /api/inventory/:id/stock-in
 exports.stockIn = async (req, res) => {
   try {
-    const { quantity, reason = '' } = req.body;
-    if (!quantity || quantity <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
-    }
-
-    const item = await Inventory.findById(req.params.id);
-    if (!item) {
-      return res.status(404).json({ success: false, message: 'Inventory item not found.' });
-    }
-
-    const previousQty = item.quantity;
-    item.quantity += quantity;
-    await item.save();
-
-    await StockLog.create({
-      inventory: item._id,
-      company: item.company,
-      productName: item.productName,
-      companyName: item.companyName,
-      type: 'IN',
-      quantity,
-      previousQuantity: previousQty,
-      newQuantity: item.quantity,
-      reason,
-      branchId: req.branchId || null,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: `Stock IN: +${quantity} ${item.unit}. New quantity: ${item.quantity}`,
-      item,
-    });
+    const quantity = Number(req.body.quantity);
+    if (!(quantity > 0)) return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
+    const item = await moveStock({ inventoryId: req.params.id, change: quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: false });
+    res.status(200).json({ success: true, message: `Stock IN: +${quantity} ${item.unit}. New quantity: ${item.quantity}`, item });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -297,59 +255,12 @@ exports.stockIn = async (req, res) => {
 // @route   POST /api/inventory/:id/stock-out
 exports.stockOut = async (req, res) => {
   try {
-    const { quantity, reason = '' } = req.body;
-    if (!quantity || quantity <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
-    }
-
-    const item = await Inventory.findById(req.params.id);
-    if (!item) {
-      return res.status(404).json({ success: false, message: 'Inventory item not found.' });
-    }
-
-    if (quantity > item.quantity) {
-      return res.status(400).json({
-        success: false,
-        message: `Insufficient stock. Available: ${item.quantity} ${item.unit}`,
-      });
-    }
-
-    const previousQty = item.quantity;
-    item.quantity -= quantity;
-    await item.save();
-
-    await StockLog.create({
-      inventory: item._id,
-      company: item.company,
-      productName: item.productName,
-      companyName: item.companyName,
-      type: 'OUT',
-      quantity,
-      previousQuantity: previousQty,
-      newQuantity: item.quantity,
-      reason,
-      branchId: req.branchId || null,
-    });
-
-    // Check low stock
-    if (item.quantity <= item.lowStockThreshold) {
-      await Notification.create({
-        type: 'low_stock',
-        title: 'Low Stock Alert',
-        message: `${item.productName} is now at ${item.quantity} ${item.unit} (threshold: ${item.lowStockThreshold}).`,
-        reference: item._id,
-        referenceModel: 'Inventory',
-        branchId: req.branchId || null,
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: `Stock OUT: -${quantity} ${item.unit}. New quantity: ${item.quantity}`,
-      item,
-    });
+    const quantity = Number(req.body.quantity);
+    if (!(quantity > 0)) return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
+    const item = await moveStock({ inventoryId: req.params.id, change: -quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: true });
+    res.status(200).json({ success: true, message: `Stock OUT: -${quantity} ${item.unit}. New quantity: ${item.quantity}`, item });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -357,41 +268,19 @@ exports.stockOut = async (req, res) => {
 // @route   POST /api/inventory/:id/adjust
 exports.adjustStock = async (req, res) => {
   try {
-    const { newQuantity, reason = 'Manual adjustment' } = req.body;
-    if (newQuantity === undefined || newQuantity < 0) {
+    const newQuantity = Number(req.body.newQuantity);
+    if (req.body.newQuantity === undefined || req.body.newQuantity === '' || !(newQuantity >= 0)) {
       return res.status(400).json({ success: false, message: 'Valid new quantity is required.' });
     }
-
-    const item = await Inventory.findById(req.params.id);
-    if (!item) {
-      return res.status(404).json({ success: false, message: 'Inventory item not found.' });
-    }
-
-    const previousQty = item.quantity;
-    const difference = newQuantity - previousQty;
-    item.quantity = newQuantity;
-    await item.save();
-
-    await StockLog.create({
-      inventory: item._id,
-      company: item.company,
-      productName: item.productName,
-      companyName: item.companyName,
-      type: 'ADJUSTMENT',
-      quantity: Math.abs(difference),
-      previousQuantity: previousQty,
-      newQuantity: item.quantity,
-      reason,
-      branchId: req.branchId || null,
+    const existing = await Inventory.findById(req.params.id).lean();
+    if (!existing) return res.status(404).json({ success: false, message: 'Inventory item not found.' });
+    const item = await moveStock({
+      inventoryId: existing._id, change: newQuantity - existing.quantity, type: 'ADJUSTMENT', reason: req.body.reason || 'Manual adjustment',
+      branchId: req.branchId, user: req.user?.username, alert: true,
     });
-
-    res.status(200).json({
-      success: true,
-      message: `Stock adjusted from ${previousQty} to ${newQuantity} ${item.unit}.`,
-      item,
-    });
+    res.status(200).json({ success: true, message: `Stock adjusted from ${existing.quantity} to ${item.quantity} ${item.unit}.`, item });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    sendError(res, error);
   }
 };
 
@@ -500,9 +389,9 @@ exports.getLowStockAlerts = async (req, res) => {
     if (req.branchId) lsQ.branchId = req.branchId;
     const items = await Inventory.find(lsQ)
       .populate('company', 'name')
-      .lean({ virtuals: true });
+      .lean();
 
-    const lowStock = items.filter((item) => item.quantity <= item.lowStockThreshold);
+    const lowStock = items.map(withStockFlags).filter((item) => item.isLowStock);
 
     res.status(200).json({
       success: true,

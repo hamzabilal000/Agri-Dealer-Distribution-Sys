@@ -14,7 +14,7 @@ api.interceptors.request.use((config) => {
   }
   // Attach selected branch ID to every request
   const branchId = localStorage.getItem('selectedBranchId')
-  if (branchId) {
+  if (branchId && !config.headers['x-branch-id']) {
     config.headers['x-branch-id'] = branchId
   }
   return config

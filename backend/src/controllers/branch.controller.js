@@ -10,6 +10,8 @@ const Company = require('../models/Company');
 const Purchase = require('../models/Purchase');
 const Payable = require('../models/Payable');
 const CashBook = require('../models/CashBook');
+const { moveStockAll, moveStock } = require('../services/stock.service');
+const { httpError, sendError } = require('../utils/httpError');
 
 // ── BRANCH CRUD ──
 exports.getBranches = async (req, res) => {
@@ -92,60 +94,68 @@ exports.getTransfers = async (req, res) => {
 exports.createTransfer = async (req, res) => {
   try {
     const { sourceBranch, destinationBranch, items, notes } = req.body;
-    if (!sourceBranch || !destinationBranch || !items?.length) return res.status(400).json({ success: false, message: 'Source, destination, and items required.' });
-    if (sourceBranch === destinationBranch) return res.status(400).json({ success: false, message: 'Source and destination must be different.' });
+    if (!sourceBranch || !destinationBranch || !items?.length) throw httpError(400, 'Source, destination, and items required.');
+    if (sourceBranch === destinationBranch) throw httpError(400, 'Source and destination must be different.');
 
-    const srcBranch = await Branch.findById(sourceBranch);
-    const dstBranch = await Branch.findById(destinationBranch);
-    if (!srcBranch || !dstBranch) return res.status(404).json({ success: false, message: 'Branch not found.' });
+    const [srcBranch, dstBranch] = await Promise.all([Branch.findById(sourceBranch), Branch.findById(destinationBranch)]);
+    if (!srcBranch || !dstBranch) throw httpError(404, 'Branch not found.');
 
     const transferItems = [];
     for (const it of items) {
       const inv = await Inventory.findById(it.inventory);
-      if (!inv) return res.status(404).json({ success: false, message: `Product not found: ${it.inventory}` });
-      if (Number(it.quantity) > inv.quantity) return res.status(400).json({ success: false, message: `Insufficient stock for ${inv.productName}. Available: ${inv.quantity}` });
+      if (!inv) throw httpError(404, 'Product not found.');
+      if (inv.branchId && inv.branchId.toString() !== String(sourceBranch)) throw httpError(400, `${inv.productName} is not in ${srcBranch.name}.`);
+      if (!(Number(it.quantity) > 0)) throw httpError(400, `Enter a valid quantity for ${inv.productName}.`);
       transferItems.push({ inventory: inv._id, productName: inv.productName, quantity: Number(it.quantity), unit: inv.unit });
-
-      // Decrease source stock
-      const prev = inv.quantity;
-      inv.quantity -= Number(it.quantity);
-      await inv.save();
-      await StockLog.create({ inventory: inv._id, company: inv.company, productName: inv.productName, companyName: inv.companyName, type: 'OUT', quantity: Number(it.quantity), previousQuantity: prev, newQuantity: inv.quantity, reason: `Transfer to ${dstBranch.name}`, branchId: sourceBranch });
     }
 
+    await moveStockAll(transferItems.map((it) => ({ inventoryId: it.inventory, change: -it.quantity, reason: `Transfer to ${dstBranch.name}`, branchId: srcBranch._id, user: req.user?.username, alert: true })));
     const transfer = await StockTransfer.create({ sourceBranch, sourceBranchName: srcBranch.name, destinationBranch, destinationBranchName: dstBranch.name, items: transferItems, notes: notes || '', initiatedBy: req.user?._id, status: 'in_transit' });
-
-    await Notification.create({ type: 'transfer', category: 'system', title: 'Stock Transfer Initiated', message: `${transfer.transferNumber}: ${transferItems.length} items from ${srcBranch.name} to ${dstBranch.name}`, reference: transfer._id, referenceModel: 'StockTransfer', priority: 'medium', branchId: req.branchId || null });
+    await Notification.create({ type: 'transfer', category: 'system', title: 'Stock Transfer Initiated', message: `${transfer.transferNumber}: ${transferItems.length} items from ${srcBranch.name} to ${dstBranch.name}`, reference: transfer._id, referenceModel: 'StockTransfer', priority: 'medium', branchId: dstBranch._id });
 
     res.status(201).json({ success: true, message: 'Transfer initiated.', transfer });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  } catch (e) { sendError(res, e); }
 };
+
+// The same product in the other branch, or a new row there when it has never stocked it
+async function findOrCreateInBranch(source, branchId) {
+  const same = await Inventory.findOne({
+    branchId, isActive: true, productName: source.productName, packagingSize: source.packagingSize,
+    companyName: source.companyName, batchNumber: source.batchNumber, expiryDate: source.expiryDate,
+  });
+  if (same) return same;
+
+  let company = await Company.findOne({ branchId, name: source.companyName, isActive: true });
+  if (!company) company = await Company.create({ name: source.companyName, branchId });
+  const { _id, createdAt, updatedAt, __v, ...copy } = source.toObject({ virtuals: false });
+  return Inventory.create({ ...copy, branchId, company: company._id, quantity: 0, purchasePrice: 0, salePrice: 0, purchaseMode: 'debit' });
+}
 
 exports.receiveTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findById(req.params.id);
-    if (!transfer) return res.status(404).json({ success: false, message: 'Not found' });
-    if (transfer.status !== 'in_transit') return res.status(400).json({ success: false, message: 'Transfer not in transit.' });
-
-    // Increase destination stock
+    // Changing the status first means a double click cannot add the stock twice
+    const transfer = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'received', receivedAt: new Date() }, { new: true });
+    if (!transfer) throw httpError(400, 'This transfer is not in transit.');
     for (const it of transfer.items) {
-      const inv = await Inventory.findById(it.inventory);
-      if (inv) { const prev = inv.quantity; inv.quantity += it.quantity; await inv.save(); await StockLog.create({ inventory: inv._id, company: inv.company, productName: inv.productName, companyName: inv.companyName, type: 'IN', quantity: it.quantity, previousQuantity: prev, newQuantity: inv.quantity, reason: `Transfer ${transfer.transferNumber} received`, branchId: transfer.destinationBranch }); }
+      const source = await Inventory.findById(it.inventory);
+      if (!source) continue;
+      const target = await findOrCreateInBranch(source, transfer.destinationBranch);
+      await moveStock({ inventoryId: target._id, change: it.quantity, reason: `Transfer ${transfer.transferNumber} received`, branchId: transfer.destinationBranch, user: req.user?.username });
     }
-    transfer.status = 'received'; transfer.receivedAt = new Date(); await transfer.save();
     res.json({ success: true, message: 'Transfer received.', transfer });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  } catch (e) { sendError(res, e); }
 };
 
 exports.cancelTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findById(req.params.id);
-    if (!transfer || transfer.status === 'received') return res.status(400).json({ success: false, message: 'Cannot cancel.' });
-    // Restore source stock
-    for (const it of transfer.items) { const inv = await Inventory.findById(it.inventory); if (inv) { inv.quantity += it.quantity; await inv.save(); } }
-    transfer.status = 'cancelled'; await transfer.save();
+    const transfer = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'cancelled' }, { new: true });
+    if (!transfer) throw httpError(400, 'Only a transfer that is in transit can be cancelled.');
+    for (const it of transfer.items) {
+      if (!(await Inventory.exists({ _id: it.inventory }))) continue;
+      await moveStock({ inventoryId: it.inventory, change: it.quantity, reason: `Transfer ${transfer.transferNumber} cancelled`, branchId: transfer.sourceBranch, user: req.user?.username });
+    }
     res.json({ success: true, message: 'Transfer cancelled.', transfer });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  } catch (e) { sendError(res, e); }
 };
 
 // ── EXCHANGE RATES ──
