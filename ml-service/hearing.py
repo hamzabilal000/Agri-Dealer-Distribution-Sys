@@ -13,6 +13,9 @@ from agronomy_kb import problem_group
 from language import CROPS, KINDS, PROBLEMS, clean, find_all, find_kind, is_common_word, similar
 
 SURE = 90  # exact, or the same sound (sfed mkhi / safed makhi). Below this we ask.
+# "pink sundi jesi cheez": the user is describing, not naming, so we say back what we think and ask
+_UNSURE = {"jaisa", "jaisi", "jaise", "jesa", "jesi", "jese", "jaysi", "jaysa", "shayad", "shaid", "shyd", "maybe", "perhaps", "probably", "like", "جیسا", "جیسی", "جیسے", "شاید"}
+_WORMS = {"chewing", "borer"}
 _NOT = {"nahi", "nahin", "nai", "nhi", "nahe", "not", "no", "bina", "without", "نہیں", "نہ", "بغیر"}
 
 
@@ -25,6 +28,7 @@ class Heard:
     problem_sure: bool = False
     problems: list[str] = field(default_factory=list)    # more than one kind of problem named
     kind: str | None = None                              # only "fungus" or "insect" was said
+    unsure: bool = False                                 # "looks like", "shayad"
     unknown: str = ""                                    # words nobody has taught us yet
 
 
@@ -64,6 +68,12 @@ def hear(message: str, learned: list[dict[str, str]] | None = None) -> Heard:
     # Yellow leaves are usually a sign of the other problem named beside them
     if any(problem_group(p) != "nutrition" for p, _ in said):
         said = [s for s in said if problem_group(s[0]) != "nutrition"]
+    # "sundi aur safed makhi": a worm was named beside another problem
+    worms = {clean(w) for w in KINDS["worm"]}
+    if said and not any(problem_group(p) in _WORMS for p, _ in said) and any(
+            w in worms and i not in used and not _negated(words, i, 1) for i, w in enumerate(words)):
+        said.append(("Bollworm", False))
+    out.unsure = any(w in _UNSURE for i, w in enumerate(words) if i not in used)
     if len({problem_group(p) for p, _ in said}) > 1:
         out.problems = list(dict.fromkeys(p for p, _ in said))
     elif said:

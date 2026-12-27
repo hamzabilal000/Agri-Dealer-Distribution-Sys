@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -57,7 +58,7 @@ def item(name, active, **extra):
     ("kapaas pr sufaid makkhi lag gai ha", "Cotton", "Whitefly", None),
     ("کپاس پر سفید مکھی ہے 3 ایکڑ", "Cotton", "Whitefly", (3, "acre")),
     ("گندم میں پيلی كنگی آ گئی", "Wheat", "Yellow Rust", None),  # Arabic keyboard letters
-    ("makai mn sundi hai do killa", "Maize", "Bollworm", (2, "killa")),
+    ("makai mn tane ki sundi hai do killa", "Maize", "Stem Borer", (2, "killa")),
     ("کپاس ۲۵ کنال", "Cotton", None, (25, "kanal")),
     ("aaloo pichheta jhulsa dhai killay", "Potato", "Late Blight", (2.5, "killa")),
     ("kaam kitna hai", None, None, None),
@@ -311,7 +312,10 @@ MESSAGES = {
     "gandum mein peeli kungi aa gyi hai": ("Wheat", "Yellow Rust"),
     "wheat has yellow rust what to spray": ("Wheat", "Yellow Rust"),
     "aloo ko pichheta jhulsa lag gya": ("Potato", "Late Blight"),
-    "makai mein sundi hai": ("Maize", "Bollworm"),
+    "chawal mein gulabi sundi hai": ("Rice", "Pink Stem Borer"), "kapas mein pink sundi hai": ("Cotton", "Pink Bollworm"),
+    # only "worm", a description, or a pest that does not live on this crop
+    "makai mein sundi hai": None, "کپاس میں سنڈی ہے": None, "chwal ki fasal ki jadd mein koi pink sundi jesi cheez hai ?": None, "kapas par shayad safed makhi hai": None,
+    "gandum mein patta lapait sundi hai": None, "aam par peeli kungi hai": None,
     "chawal mein tane ki sundi hai": ("Rice", "Stem Borer"),
     "safed makhi se kapas ke pattay peele ho gaye": ("Cotton", "Whitefly"),
     "makki ki fasal main seunkh lgg rhi hai": ("Maize", "Termite"), "ganne mein deemak lagi hai": ("Sugarcane", "Termite"), "مکئی میں سیونک لگ گئی ہے": ("Maize", "Termite"),
@@ -468,3 +472,38 @@ def test_drying_leads_to_the_right_question():
     assert first["state"]["crop"] == "Maize" and any("eemak" in c["label"] for c in first["chips"]) and any("Jar gal" in c["label"] for c in first["chips"])
     chip = next(c for c in first["chips"] if "eemak" in c["label"])
     assert medicine_cards(ask(chip["send"], state=first["state"])) == [("Makai", "Deemak (seunk)")]
+
+
+def test_unsure_message_gets_a_question_then_a_briefing_then_the_medicine(gemini):
+    text = "chwal ki fasal ki jadd mein koi pink sundi jesi cheez hai ?"
+    gemini(tool("recommend_treatment", crop="Rice", problem="Bollworm"), AIMessage("Coragen 20% SC theek rahegi, ek killa ke liye 50 ml banti hai."))
+    first = ask(text)
+    assert [c["type"] for c in first["cards"]] == ["check"] and first["cards"][0]["problem"] == "Gulabi tane ki sundi" and "gulabi sundi" in first["cards"][0]["sign"]
+    assert "Coragen" not in str(first)
+    card = ask("Haan, yehi hai", first["state"], quick=True)
+    assert all(card["cards"][0]["brief"].values()) and card["cards"][0]["medicine"]
+    more = ask("5 killa", card["state"], quick=True)
+    assert more["cards"][0]["brief"] is None and more["cards"][0]["area"]["value"] == 5  # not the whole briefing again
+
+
+def test_reply_does_not_repeat_the_card(gemini):
+    gemini(tool("recommend_treatment", crop="Cotton", problem="Whitefly"), AIMessage("Polo 500 SC theek rahegi, 200 ml dalni hai, qeemat 2650 hai."))
+    answer = ask("kapas par safed makhi hai")
+    assert "Polo" not in answer["reply"] and "ehchan" in answer["reply"]
+
+
+def test_every_problem_has_a_short_briefing_without_medicine_names():
+    from briefs import HOSTS, _B, brief
+    from language import CROPS, PROBLEMS
+    missing = set(PROBLEMS) - set(_B) - {"Healthy", "Bollworm"}
+    assert not missing and set(HOSTS) <= set(PROBLEMS) and all(c <= set(CROPS) for c in HOSTS.values())
+    banned = set().union(*(chemicals(a) for g in GROUPS.values() for a in g["actives"])) - {"zinc", "boron"}
+    for problem in PROBLEMS:
+        if problem == "Healthy":
+            continue
+        for lang in ("en", "roman", "ur"):
+            text = brief(problem, lang)
+            assert text["sign"], (problem, lang)
+            assert all(len(v.split()) <= 36 for v in text.values()), (problem, lang)
+            assert not banned & set(" ".join(text.values()).lower().split()), problem
+            assert bool(re.search("[\u0600-\u06FF]", text["sign"])) == (lang == "ur"), (problem, lang)

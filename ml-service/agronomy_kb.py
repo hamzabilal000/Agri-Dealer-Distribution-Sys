@@ -381,6 +381,16 @@ GROUPS: dict[str, dict[str, Any]] = {
             "en": "Pull out a dry plant and look for termites on the root first. This medicine goes in the soil with irrigation water, not on the leaves. Do not leave the field dry.",
             "roman": "Pehle sookha pauda ukhaar kar jar par deemak dekh lein. Yeh dawai pani ke saath zameen mein jati hai, patton par spray nahi hoti. Khet ko khushk na chhorein.",
             "ur": "پہلے سوکھا پودا اکھاڑ کر جڑ پر دیمک دیکھ لیں۔ یہ دوا پانی کے ساتھ زمین میں جاتی ہے، پتوں پر سپرے نہیں ہوتی۔ کھیت کو خشک نہ چھوڑیں۔"}},
+    "borer": {
+        "actives": ["Chlorantraniliprole", "Cartap", "Fipronil"], "phi": 14, "water": 100,
+        "what": {
+            "en": "A worm eats the stem from inside.",
+            "roman": "Sundi tanay ko andar se khati hai.",
+            "ur": "سنڈی تنے کو اندر سے کھاتی ہے۔"},
+        "how": {
+            "en": "The worm hides inside the stem, so do not wait. Granules go in the soil or standing water, liquid is sprayed in the evening. Follow the label.",
+            "roman": "Sundi tanay ke andar chhupi hoti hai, is liye der na karein. Danedar dawai zameen ya kharay pani mein dalti hai, liquid ka spray shaam ko karein. Label ke mutabiq chalein.",
+            "ur": "سنڈی تنے کے اندر چھپی ہوتی ہے، اس لیے دیر نہ کریں۔ دانے دار دوا زمین یا کھڑے پانی میں ڈلتی ہے، لیکوڈ کا سپرے شام کو کریں۔ لیبل کے مطابق چلیں۔"}},
     "chewing": {
         "actives": ["Chlorantraniliprole", "Emamectin", "Lambda-Cyhalothrin"], "phi": 14, "water": 100,
         "what": {
@@ -469,7 +479,8 @@ _RULES: list[tuple[str, tuple[str, ...]]] = [
     ("termite", ("termite",)),  # before "mite"
     ("mite", ("mite",)),
     ("sucking", ("whitefly", "white fly", "aphid", "jassid", "thrips", "mealybug", "mealy bug", "hopper")),
-    ("chewing", ("worm", "borer", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi", "folder", "roller")),
+    ("borer", ("borer",)),
+    ("chewing", ("worm", "weevil", "midge", "fly", "hispa", "beetle", "bug", "insect", "caterpillar", "sundi", "folder", "roller")),
     ("virus", ("virus", "viral", "mosaic", "curl", "tungro", "greening")),
     ("bacterial", ("bacterial", "canker", "moko", "xanthomonas")),
     ("rust", ("rust", "blast", "smut", "scald")),

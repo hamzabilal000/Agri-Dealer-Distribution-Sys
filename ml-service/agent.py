@@ -111,7 +111,7 @@ def smart_tools(shop: Shop) -> list[Any]:
         def run(*args: Any, **kwargs: Any) -> str:
             before.update(cards=len(shop.cards), actions=len(shop.actions))
             text = fn(*args, **kwargs)
-            facts = [{k: v for k, v in c.items() if k not in ("lang", "what", "how", "others")} for c in shop.cards[before["cards"]:]]
+            facts = [{k: v for k, v in c.items() if k not in ("lang", "sign", "brief", "how", "others")} for c in shop.cards[before["cards"]:]]
             for card in facts:
                 if card["type"] == "khata":
                     card["rows"] = [{"name": r["name"], "owed": r["owed"]} for r in card["rows"]]
@@ -140,12 +140,12 @@ def system_prompt(shop: Shop) -> str:
         "You talk to the munshi (shop assistant) who runs the counter when the owner is away. He is not technical and is often busy with a customer.\n\n"
         f"LANGUAGE: Reply in {LANG_RULE[shop.lang]}. Messages are often misspelled, broken or mixed, for example 'kpas pe sfed mkhi 5 kila' means cotton, whitefly, 5 killa. "
         "Work out the meaning. If two meanings are possible and it matters, ask one short question.\n\n"
-        "LOCAL WORDS: ulli, phaphoondi = fungus (never an insect). sundi = worm or caterpillar. keera, makora = insect. tela = aphid or jassid. "
+        "LOCAL WORDS: ulli, phaphoondi = fungus (never an insect). sundi = worm or caterpillar, the kind is not known yet. pink or gulabi sundi = Pink Bollworm on cotton, Pink Stem Borer on rice, maize, wheat and sugarcane. keera, makora = insect. tela = aphid or jassid. "
         "safed or chitti makhi = whitefly. kungi, zang = rust. jhulsao = blight. maror = leaf curl virus. kangiari = smut. sokha, ukhera = wilt or root rot. sookh rahi, murjha = drying, the reason is not known yet. "
         "deemak, seunk, seunkh, siunk = termite, an insect that eats the root (never root rot). jari booti = weeds.\n\n"
         "HOW TO ANSWER:\n"
         "- One to three short sentences, everyday words. No headings, tables, bullet lists, bold or emojis.\n"
-        "- The tools show a clear card on the screen with the medicine, dose, price and warnings. Do not repeat the card. Say the one thing that matters most.\n"
+        "- The tools show a clear card on the screen with the medicine, dose, price and warnings. Do not repeat the card. Say what the problem is, not the medicine.\n"
         "- If a tool answers with a question, ask that question.\n\n"
         "RULES:\n"
         "1. Every stock, price, dose, khata and sale number must come from a tool in this turn. Never write one from memory.\n"
@@ -214,7 +214,7 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
         if left < 8:
             break
         # A failed try must not leave half a bill on the screen
-        shop.cards, shop.actions, shop.chips, shop.asked, shop.state = [], [], [], "", dict(start_state)
+        shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.state = [], [], [], "", "", dict(start_state)
         try:
             graph = create_react_agent(make_llm(name, min(20, left)), smart_tools(shop))
             for step in graph.stream({"messages": messages}, {"recursion_limit": 10}, stream_mode="values"):
@@ -227,6 +227,9 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
             answer = tidy(text)
             if not shop.actions:
                 answer = without_confirm(answer)
+            treated = [c for c in shop.cards if c["type"] == "treatment"]
+            if treated and not shop.actions and shop.treated:
+                return shop.treated  # the card has the briefing and the medicine, so Gemini's own version would only repeat it
             if answer and names_other_medicine(answer, message, shop):
                 log.warning("Reply named a medicine that no tool returned; replaced")
                 return shop.say("treat_ok", **last_card(shop)) if last_card(shop) else shop.ask_crop()
@@ -234,7 +237,7 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
                 return answer
         except Exception as exc:
             log.warning("Gemini model %s failed: %s: %s", name, type(exc).__name__, str(exc)[:200])
-    shop.cards, shop.actions, shop.chips, shop.asked, shop.state = [], [], [], "", dict(start_state)
+    shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.state = [], [], [], "", "", dict(start_state)
     return None
 
 
@@ -464,7 +467,7 @@ def photo_turn(data: str, message: str, shop: Shop, started: float) -> tuple[str
     return shop.treatment(outcome["crop"], outcome["problem"], *(area or (None, None))), mode
 
 
-STATE_KEYS = ("crop", "problem", "product", "customer", "area_value", "area_unit", "waiting", "photo", "lang", "draft", "draft_line", "kind", "pending", "word")
+STATE_KEYS = ("crop", "problem", "product", "customer", "area_value", "area_unit", "waiting", "photo", "lang", "draft", "draft_line", "kind", "pending", "word", "told")
 _YES = {clean(w) for w in ("haan", "han", "haa", "ji", "jee", "yes", "yeah", "ok", "okay", "theek", "sahi", "bilkul", "yehi", "yahi", "ہاں", "جی", "ٹھیک", "یہی", "بالکل")}
 _NO = {clean(w) for w in ("nahi", "nahin", "nai", "nhi", "no", "ghalat", "galat", "wrong", "نہیں", "غلط")}
 

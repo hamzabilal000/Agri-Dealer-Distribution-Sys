@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agronomy_kb import GROUPS, find_medicines, market_options, problem_group, stock_flags
+from briefs import brief, lives_on, on_this_crop
 from dosage import ACRES_PER_UNIT
 from hearing import Heard
 from language import CROPS, PROBLEMS, clean, local_name, same_name
@@ -23,11 +24,11 @@ COMMON_PROBLEMS = {
     "Maize": ["Fall Armyworm", "Stem Borer", "Termite", "Leaf Spot", "Yellowing"],
     "Sugarcane": ["Stem Borer", "Termite", "Red Rot", "Rust", "Yellowing"],
     "Potato": ["Late Blight", "Early Blight", "Aphid"],
-    "Tomato": ["Early Blight", "Late Blight", "Bollworm", "Leaf Curl Virus", "Whitefly"],
+    "Tomato": ["Early Blight", "Late Blight", "American Bollworm", "Leaf Curl Virus", "Whitefly"],
     "Citrus": ["Canker", "Leaf Spot", "Aphid", "Yellowing"],
     "Mango": ["Powdery Mildew", "Anthracnose", "Leaf Spot"],
 }
-# When the user said only "fungus" (ulli), "insect" (keera) or "drying" (sookh rahi hai)
+# When the user said only "fungus" (ulli), "insect" (keera), "worm" (sundi) or "drying" (sookh rahi hai)
 BY_KIND = {
     "fungus": {
         "Rice": ["Leaf Blast", "Brown Spot", "Sheath Blight", "False Smut"], "Wheat": ["Yellow Rust", "Brown Rust", "Smut", "Powdery Mildew"],
@@ -37,12 +38,15 @@ BY_KIND = {
     "insect": {
         "Rice": ["Stem Borer", "Leaf Folder", "Jassid"], "Wheat": ["Aphid", "Fall Armyworm", "Termite"], "Maize": ["Fall Armyworm", "Stem Borer", "Aphid", "Termite"],
         "Cotton": ["Whitefly", "Jassid", "Thrips", "Pink Bollworm", "Mealybug"], "Sugarcane": ["Stem Borer", "Termite"],
-        "": ["Whitefly", "Aphid", "Jassid", "Thrips", "Bollworm", "Mite", "Termite"]},
+        "": ["Whitefly", "Aphid", "Jassid", "Thrips", "American Bollworm", "Mite", "Termite"]},
+    "worm": {
+        "Rice": ["Stem Borer", "Pink Stem Borer", "Leaf Folder"], "Wheat": ["Pink Stem Borer", "Fall Armyworm"], "Maize": ["Fall Armyworm", "Stem Borer", "Pink Stem Borer"],
+        "Sugarcane": ["Stem Borer", "Pink Stem Borer"], "Cotton": ["Pink Bollworm", "American Bollworm", "Fall Armyworm"], "": ["American Bollworm", "Fall Armyworm"]},
     "drying": {
         "Rice": ["Root Rot", "Stem Borer"], "Maize": ["Termite", "Root Rot", "Stem Borer"], "Sugarcane": ["Termite", "Red Rot", "Stem Borer", "Root Rot"],
         "": ["Termite", "Root Rot"]},
 }
-OTHER_CROPS = ["Whitefly", "Aphid", "Bollworm", "Leaf Spot", "Yellowing", "Root Rot"]
+OTHER_CROPS = ["Whitefly", "Aphid", "American Bollworm", "Leaf Spot", "Yellowing", "Root Rot"]
 MAIN_CROPS = ["Cotton", "Wheat", "Rice", "Maize", "Sugarcane", "Potato", "Tomato", "Chili"]
 
 
@@ -59,6 +63,7 @@ class Shop:
     words: list[dict[str, str]] = field(default_factory=list)  # local words the owner approved
     heard: Heard = field(default_factory=Heard)
     asked: str = ""                                            # the question we need answered before going on
+    treated: str = ""                                          # our own sentence for the medicine card
     learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
     cards: list[dict[str, Any]] = field(default_factory=list)
@@ -166,7 +171,7 @@ class Shop:
         crop_known = self.state.get("crop") == crop or (self.heard.crop == crop and self.heard.crop_sure)
         self.state.update(pending={"crop": crop, "problem": problem}, waiting="confirm", word=word or None)
         self.cards.append({"type": "check", "lang": self.lang, "crop": self.crop_name(crop), "problem": self.problem_name(problem),
-                           "word": word, "what": GROUPS[group]["what"][self.lang]})
+                           "word": word, "sign": brief(problem, self.lang)["sign"]})
         self.chip(label("chip_yes", self.lang))
         self.chip(label("chip_no", self.lang))
         if not crop_known:
@@ -181,6 +186,8 @@ class Shop:
         chat and the new message brings no unknown word. In every other case the user is asked.
         """
         h, state = self.heard, self.state
+        problem = on_this_crop(crop, problem)
+        settled = state.get("crop") == crop and state.get("problem") == problem
         if h.crops and len(h.crops) > 1:
             return self.ask_crop()
         if h.crop and h.crop_sure and h.crop != crop:
@@ -193,11 +200,12 @@ class Shop:
 
         crop_ok = (h.crop == crop and h.crop_sure) or (not h.crop and state.get("crop") == crop)
         if h.problem and h.problem_sure:
-            if problem_group(h.problem) != problem_group(problem):
-                return self.ask_problem(crop, options=[h.problem, problem])
-            problem, problem_ok = h.problem, True  # the user's own word is more exact than the model's
+            said = on_this_crop(crop, h.problem)
+            if problem_group(said) != problem_group(problem) and {problem_group(said), problem_group(problem)} != {"borer", "chewing"}:
+                return self.ask_problem(crop, options=[said, problem])
+            problem, problem_ok = said, not h.unsure and lives_on(crop, said)  # the user's own word is more exact than the model's
         else:
-            problem_ok = not h.problem and not h.unknown and state.get("problem") == problem
+            problem_ok = not h.problem and not h.unknown and settled
         if crop_ok and problem_ok:
             return self.treatment(crop, problem, area_value, area_unit)
         return self.check(crop, problem, word="" if h.problem else h.unknown)
@@ -226,6 +234,8 @@ class Shop:
         unit = area_unit if area_value and area_unit in ACRES_PER_UNIT else self.state.get("area_unit") or "killa"
         if not 0 < value <= 100_000:
             value = 1.0
+        told = self.state.get("told") == [crop, problem, self.lang]  # "5 killa" after the first answer: no need to read it all again
+        self.state.update(told=[crop, problem, self.lang])
         self.state.update(crop=crop, problem=problem, waiting=None if area_known else "area", pending=None, word=None, kind=None)
         if area_known:
             self.state.update(area_value=value, area_unit=unit)
@@ -245,7 +255,7 @@ class Shop:
         days = best["phi"] if best else info["phi"]
         self.cards.append({
             "type": "treatment", "lang": self.lang, "crop": crop_l, "problem": problem_l,
-            "what": info["what"][self.lang], "how": info["how"][self.lang],
+            "brief": None if told else brief(problem, self.lang), "how": info["how"][self.lang],
             "warning": self.say("warning_phi", days=days) if days else self.say("warning"),
             "area": {"value": value, "unit": unit, "known": area_known},
             "medicine": best, "others": found[1:4], "market": [] if best else market_options(problem), "notes": notes,
@@ -253,7 +263,8 @@ class Shop:
         if not area_known:
             for n in (1, 2, 5, 10):
                 self.chip(f"{n} killa" if self.lang != "ur" else f"{n} کلہ")
-        return self.say("treat_ok" if best else "treat_none", crop=crop_l, problem=problem_l)
+        self.treated = self.say(("treat_again" if told else "treat_ok") if best else "treat_none", crop=crop_l, problem=problem_l)
+        return self.treated
 
     # ── Looking things up ──
     def stock(self, query: str = "", only: str = "") -> str:

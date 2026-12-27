@@ -47,6 +47,10 @@ T: dict[str, dict[str, str]] = {
         "en": "Which insect is on the {crop}?",
         "roman": "{crop} par kaun sa keera hai?",
         "ur": "{crop} پر کون سا کیڑا ہے؟"},
+    "ask_worm": {
+        "en": "There are different worms, and each needs its own medicine. Which one is on the {crop}?",
+        "roman": "Sundi kai qisam ki hoti hai aur har aik ka ilaj alag hai. {crop} par kaun si hai?",
+        "ur": "سنڈی کئی قسم کی ہوتی ہے اور ہر ایک کا علاج الگ ہے۔ {crop} پر کون سی ہے؟"},
     "ask_drying": {
         "en": "The {crop} can dry up for different reasons. Pull out one plant and look at the root. What do you see? If the soil is only dry, give water first.",
         "roman": "{crop} sookhne ki wajah alag alag ho sakti hai. Aik pauda ukhaar kar jar dekhein. Kya nazar aa raha hai? Agar zameen sirf khushk hai to pehle pani dein.",
@@ -73,9 +77,13 @@ T: dict[str, dict[str, str]] = {
         "roman": "{crop} theek lag rahi hai. Kisi spray ki zaroorat nahi.",
         "ur": "{crop} ٹھیک لگ رہی ہے۔ کسی سپرے کی ضرورت نہیں۔"},
     "treat_ok": {
-        "en": "{crop}: {problem}. This medicine is in your shop.",
-        "roman": "{crop}: {problem}. Yeh dawai aap ki dukan mein hai.",
-        "ur": "{crop}: {problem}۔ یہ دوا آپ کی دکان میں ہے۔"},
+        "en": "{crop}: {problem}. First match the signs. If they are the same, the medicine is below.",
+        "roman": "{crop}: {problem}. Pehle pehchan mila lein. Agar yehi hai to dawai neeche hai.",
+        "ur": "{crop}: {problem}۔ پہلے پہچان ملا لیں۔ اگر یہی ہے تو دوا نیچے ہے۔"},
+    "treat_again": {
+        "en": "{crop}: {problem}. Here is the amount.",
+        "roman": "{crop}: {problem}. Yeh rahi miqdaar.",
+        "ur": "{crop}: {problem}۔ یہ رہی مقدار۔"},
     "treat_none": {
         "en": "{crop}: {problem}. The right medicine is not in your shop right now.",
         "roman": "{crop}: {problem}. Is ki sahi dawai abhi aap ki dukan mein nahi hai.",

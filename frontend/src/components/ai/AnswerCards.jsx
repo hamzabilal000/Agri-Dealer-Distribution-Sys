@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { HiOutlineQuestionMarkCircle, HiOutlineCheckCircle, HiOutlineChevronDown, HiOutlineShieldExclamation } from 'react-icons/hi'
+import { HiOutlineEye, HiOutlineQuestionMarkCircle, HiOutlineCheckCircle, HiOutlineChevronDown, HiOutlineShieldExclamation } from 'react-icons/hi'
 import { words, unitName, money, textDir } from './labels.js'
 
 const box = 'bg-white rounded-xl border border-gv-border shadow-sm overflow-hidden'
@@ -24,7 +24,19 @@ function TreatmentCard({ card, onBill, onWrong, busy }) {
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-black text-gv-text">{card.crop}: {card.problem}</h3>
         </div>
-        <p className="mt-1 text-sm text-gv-muted leading-relaxed">{card.what}</p>
+        {card.brief && (
+          <dl className="mt-3 divide-y divide-gv-border rounded-xl border border-gv-border">
+            {[[HiOutlineEye, t.sign, card.brief.sign], [HiOutlineQuestionMarkCircle, t.cause, card.brief.cause], [HiOutlineCheckCircle, t.care, card.brief.care]].filter(([, , text]) => text).map(([Icon, name, text]) => (
+              <div key={name} className="flex items-start gap-3 px-3 py-2.5">
+                <Icon className="w-5 h-5 shrink-0 mt-0.5 text-gv-primary" />
+                <div>
+                  <dt className="text-xs font-bold text-gv-primary">{name}</dt>
+                  <dd className="text-sm text-gv-text leading-relaxed">{text}</dd>
+                </div>
+              </div>
+            ))}
+          </dl>
+        )}
       </div>
 
       {medicine ? (
@@ -173,7 +185,7 @@ function CheckCard({ card }) {
         <div>
           {card.word && <p className="text-xs text-gv-muted"><bdi>&quot;{card.word}&quot;</bdi> =</p>}
           <h3 className="text-lg font-black text-gv-text leading-snug">{card.crop}: {card.problem}</h3>
-          <p className="mt-1 text-sm text-gv-muted leading-relaxed">{card.what}</p>
+          <p className="mt-1 text-sm text-gv-text leading-relaxed"><strong>{words(card.lang).sign}:</strong> {card.sign}</p>
         </div>
       </div>
     </Shell>
