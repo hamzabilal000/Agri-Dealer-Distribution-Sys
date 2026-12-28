@@ -197,7 +197,7 @@ export default function Companies() {
         onConfirm={handleDelete}
         typeText="DELETE"
         title={`Delete company "${deleteTarget?.name}"?`}
-        message="This company and its associated data will be permanently removed."
+        message="This company will be hidden from your lists. Old bills will stay."
       />
     </div>
   )

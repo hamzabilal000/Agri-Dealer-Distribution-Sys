@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye, HiOutlineTrash, HiOutlineRefresh } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
@@ -17,6 +18,9 @@ export default function Purchases() {
   const [viewPO, setViewPO] = useState(null)
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
+
+  const purchaseId = useFormId()
+  const paymentId = useFormId()
 
   const [company, setCompany] = useState('')
   const [items, setItems] = useState([{ inventory: '', quantity: '', purchasePrice: '' }])
@@ -50,15 +54,15 @@ export default function Purchases() {
     if (!valid.length) return toast.error('Add at least one product')
     setSaving(true)
     try {
-      await api.post('/purchases', { company, items: valid, paymentMode, discountAmount: totalDisc, notes })
-      toast.success('Purchase created!'); setShowNew(false); setCompany(''); setItems([{ inventory:'', quantity:'', purchasePrice:'' }]); setPaymentMode('cash'); setDiscountAmt(''); setNotes(''); fetchPurchases()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') } finally { setSaving(false) }
+      const { data } = await api.post('/purchases', { requestId: purchaseId.get(), company, items: valid, paymentMode, discountAmount: totalDisc, notes }, ONE_MINUTE)
+      toast.success(savedText(data, 'Purchase created!', data.purchase?.purchaseNumber)); purchaseId.renew(); setShowNew(false); setCompany(''); setItems([{ inventory:'', quantity:'', purchasePrice:'' }]); setPaymentMode('cash'); setDiscountAmt(''); setNotes(''); fetchPurchases()
+    } catch (err) { toast.error(notSavedText(err)) } finally { setSaving(false) }
   }
 
   const handlePay = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')
-    try { await api.post(`/purchases/${payModal._id}/pay`, { amount: Number(payAmt), mode: 'cash' }); toast.success('Payment recorded'); setPayModal(null); fetchPurchases() }
-    catch (err) { toast.error(err.response?.data?.message || 'Error') }
+    try { const { data } = await api.post(`/purchases/${payModal._id}/pay`, { requestId: paymentId.get(), amount: Number(payAmt), mode: 'cash' }, ONE_MINUTE); toast.success(savedText(data, 'Payment recorded')); paymentId.renew(); setPayModal(null); fetchPurchases() }
+    catch (err) { toast.error(notSavedText(err)) }
   }
 
   const statusColor = (s) => s === 'paid' ? 'bg-emerald-100 text-emerald-700' : s === 'pending' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
@@ -67,7 +71,7 @@ export default function Purchases() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-black text-gv-text flex items-center gap-3"><HiOutlineShoppingCart className="w-7 h-7 text-gv-accent" />Purchases</h1><p className="text-sm text-gv-muted">Stock-in from companies</p></div>
-        <button onClick={() => setShowNew(true)} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />New Purchase</button>
+        <button onClick={() => { purchaseId.renew(); setShowNew(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />New Purchase</button>
       </div>
 
       <div className="relative max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search PO number..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
@@ -82,7 +86,7 @@ export default function Purchases() {
             <td className="px-4 py-3 text-xs text-gv-muted">{p.purchaseDate ? new Date(p.purchaseDate).toLocaleDateString() : '—'}</td>
             <td className="px-4 py-3"><div className="flex gap-0.5">
               <button onClick={async () => { const { data } = await api.get(`/purchases/${p._id}`); setViewPO(data.purchase) }} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlineEye className="w-4 h-4" /></button>
-              {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { setPayModal(p); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
+              {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
             </div></td></tr>))}</tbody>
       </table></div></div>}
 

@@ -314,7 +314,7 @@ export default function Inventory() {
         onConfirm={handleDelete}
         typeText="DELETE"
         title={`Delete product "${deleteTarget?.productName}${deleteTarget?.packagingSize ? ` (${deleteTarget.packagingSize})` : ''}"?`}
-        message="This inventory item will be permanently removed from your stock records."
+        message="This product will be hidden from your lists. Old bills will stay."
       />
     </div>
   )

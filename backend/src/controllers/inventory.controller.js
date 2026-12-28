@@ -6,6 +6,7 @@ const Company = require('../models/Company');
 const { moveStock, withStockFlags } = require('../services/stock.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
+const { saveAll } = require('../utils/transaction');
 const register = require('../scripts/load-register');
 
 // @desc    Get all inventory items
@@ -249,7 +250,7 @@ exports.stockIn = async (req, res) => {
   try {
     const quantity = Number(req.body.quantity);
     if (!(quantity > 0)) return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
-    const item = await moveStock({ inventoryId: req.params.id, change: quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: false });
+    const item = await saveAll(() => moveStock({ inventoryId: req.params.id, change: quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: false }));
     res.status(200).json({ success: true, message: `Stock IN: +${quantity} ${item.unit}. New quantity: ${item.quantity}`, item });
   } catch (error) {
     sendError(res, error);
@@ -262,7 +263,7 @@ exports.stockOut = async (req, res) => {
   try {
     const quantity = Number(req.body.quantity);
     if (!(quantity > 0)) return res.status(400).json({ success: false, message: 'Valid quantity is required.' });
-    const item = await moveStock({ inventoryId: req.params.id, change: -quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: true });
+    const item = await saveAll(() => moveStock({ inventoryId: req.params.id, change: -quantity, reason: req.body.reason, branchId: req.branchId, user: req.user?.username, alert: true }));
     res.status(200).json({ success: true, message: `Stock OUT: -${quantity} ${item.unit}. New quantity: ${item.quantity}`, item });
   } catch (error) {
     sendError(res, error);
@@ -277,11 +278,14 @@ exports.adjustStock = async (req, res) => {
     if (req.body.newQuantity === undefined || req.body.newQuantity === '' || !(newQuantity >= 0)) {
       return res.status(400).json({ success: false, message: 'Valid new quantity is required.' });
     }
-    const existing = await Inventory.findById(req.params.id).lean();
-    if (!existing) return res.status(404).json({ success: false, message: 'Inventory item not found.' });
-    const item = await moveStock({
-      inventoryId: existing._id, change: newQuantity - existing.quantity, type: 'ADJUSTMENT', reason: req.body.reason || 'Manual adjustment',
-      branchId: req.branchId, user: req.user?.username, alert: true,
+    const { existing, item } = await saveAll(async () => {
+      const before = await Inventory.findById(req.params.id).lean();
+      if (!before) throw httpError(404, 'Inventory item not found.');
+      const after = await moveStock({
+        inventoryId: before._id, change: newQuantity - before.quantity, type: 'ADJUSTMENT', reason: req.body.reason || 'Manual adjustment',
+        branchId: req.branchId, user: req.user?.username, alert: true,
+      });
+      return { existing: before, item: after };
     });
     res.status(200).json({ success: true, message: `Stock adjusted from ${existing.quantity} to ${item.quantity} ${item.unit}.`, item });
   } catch (error) {

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import ConfirmModal from '../components/ConfirmModal.jsx'
 import { billEffects } from '../utils/deleteInfo.js'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil } from 'react-icons/hi'
@@ -30,6 +31,8 @@ export default function Sales() {
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [editSale, setEditSale] = useState(null)
+  const saleId = useFormId()
+  const paymentId = useFormId()
   const [deleteConfirm, setDeleteConfirm] = useState(null)
 
   const fetchSales = useCallback(async () => {
@@ -61,16 +64,17 @@ export default function Sales() {
     if (!validItems.length) return toast.error('Add at least one product')
     setSaving(true)
     try {
-      await api.post('/sales', { customer: customer || undefined, customerName: custName || undefined, customerPhone: custPhone || undefined, items: validItems, discountAmount: totalDisc, paymentMode, paidAmount: paymentMode === 'partial' ? Number(paidAmount) : undefined, notes })
-      toast.success('Sale created!')
+      const { data } = await api.post('/sales', { requestId: saleId.get(), customer: customer || undefined, customerName: custName || undefined, customerPhone: custPhone || undefined, items: validItems, discountAmount: totalDisc, paymentMode, paidAmount: paymentMode === 'partial' ? Number(paidAmount) : undefined, notes }, ONE_MINUTE)
+      toast.success(savedText(data, 'Sale created!', data.sale?.invoiceNumber))
+      saleId.renew()
       setShowNew(false); setCustomer(''); setCustName(''); setCustPhone(''); setItems([{ inventory:'', quantity:'', salePricePerUnit:'', discountPerUnit:'' }]); setDiscount(''); setPaymentMode('cash'); setPaidAmount(''); setNotes(''); fetchSales()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') } finally { setSaving(false) }
+    } catch (err) { toast.error(notSavedText(err)) } finally { setSaving(false) }
   }
 
   const handlePay = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')
-    try { await api.post(`/sales/${payModal._id}/pay`, { amount: Number(payAmt), mode: 'cash' }); toast.success('Payment recorded'); setPayModal(null); setPayAmt(''); fetchSales() }
-    catch (err) { toast.error(err.response?.data?.message || 'Error') }
+    try { const { data } = await api.post(`/sales/${payModal._id}/pay`, { requestId: paymentId.get(), amount: Number(payAmt), mode: 'cash' }, ONE_MINUTE); toast.success(savedText(data, 'Payment recorded')); paymentId.renew(); setPayModal(null); setPayAmt(''); fetchSales() }
+    catch (err) { toast.error(notSavedText(err)) }
   }
 
   const openEdit = (sale) => {
@@ -113,7 +117,7 @@ export default function Sales() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-black text-gv-text flex items-center gap-3"><HiOutlineDocumentText className="w-7 h-7 text-gv-accent" />Sales</h1><p className="text-sm text-gv-muted">Create & manage sales invoices</p></div>
-        <button onClick={() => setShowNew(true)} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />New Sale</button>
+        <button onClick={() => { saleId.renew(); setShowNew(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />New Sale</button>
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -138,7 +142,7 @@ export default function Sales() {
             <td className="px-4 py-3"><div className="flex items-center gap-0.5">
               <button onClick={() => setViewSale(s)} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600" title="View"><HiOutlineEye className="w-4 h-4" /></button>
               <button onClick={() => openEdit(s)} className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600" title="Edit"><HiOutlinePencil className="w-4 h-4" /></button>
-              {(s.status === 'credit' || s.status === 'partial') && <button onClick={() => { setPayModal(s); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
+              {(s.status === 'credit' || s.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(s); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
               <button onClick={() => setDeleteConfirm(s)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500" title="Delete"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>
           </tr>))}</tbody>

@@ -45,11 +45,17 @@ cd frontend   && npm install && npm run dev
 
 ```bash
 cd backend    && npm test                                  # needs MongoDB
+TEST_MONGODB_URI="mongodb://127.0.0.1:27018/gv_test?replicaSet=rs0" npm test   # also tests that money saves fully or not at all
 cd ml-service && pip install pytest httpx2 && python -m pytest tests
 cd ml-service && python check_photos.py my_photos          # accuracy on your own photos, needs GEMINI_API_KEY
 ```
 
 To retrain the photo model, see `ml-service/training/README.md`.
+
+## Backups
+
+The database is backed up every night from a separate **private** repository. Its README explains how to run and restore a backup.
+This repository is public: never put a backup, a password or the database address here.
 
 ## Products from the shop's register
 

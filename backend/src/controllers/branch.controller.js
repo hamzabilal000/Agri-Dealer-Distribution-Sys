@@ -12,8 +12,14 @@ const Payable = require('../models/Payable');
 const CashBook = require('../models/CashBook');
 const { moveStockAll, moveStock } = require('../services/stock.service');
 const { httpError, sendError } = require('../utils/httpError');
+const { nextNumber } = require('../utils/numbering');
+const { saveAll } = require('../utils/transaction');
 
 // ── BRANCH CRUD ──
+// Only these can be sent. isMain and isActive are never changed by a direct request.
+const FIELDS = ['name', 'code', 'address', 'phone', 'manager', 'baseCurrency'];
+const branchFields = (body = {}) => Object.fromEntries(FIELDS.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
+
 exports.getBranches = async (req, res) => {
   try { const branches = await Branch.find({ isActive: true }).sort({ isMain: -1, name: 1 }).lean(); res.json({ success: true, branches }); }
   catch (e) { res.status(500).json({ success: false, message: e.message }); }
@@ -27,15 +33,14 @@ exports.getBranchNames = async (req, res) => {
 exports.createBranch = async (req, res) => {
   try {
     const count = await Branch.countDocuments();
-    if (count === 0) req.body.isMain = true;
-    const branch = await Branch.create(req.body);
+    const branch = await Branch.create({ ...branchFields(req.body), isMain: count === 0 });
     res.status(201).json({ success: true, message: 'Branch created.', branch });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }
 };
 
 exports.updateBranch = async (req, res) => {
   try {
-    const b = await Branch.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const b = await Branch.findByIdAndUpdate(req.params.id, branchFields(req.body), { new: true, runValidators: true });
     if (!b) return res.status(404).json({ success: false, message: 'Not found' });
     res.json({ success: true, message: 'Updated.', branch: b });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }
@@ -102,21 +107,32 @@ exports.createTransfer = async (req, res) => {
     if (!sourceBranch || !destinationBranch || !items?.length) throw httpError(400, 'Source, destination, and items required.');
     if (sourceBranch === destinationBranch) throw httpError(400, 'Source and destination must be different.');
 
-    const [srcBranch, dstBranch] = await Promise.all([Branch.findById(sourceBranch), Branch.findById(destinationBranch)]);
-    if (!srcBranch || !dstBranch) throw httpError(404, 'Branch not found.');
+    const check = async () => {
+      const srcBranch = await Branch.findById(sourceBranch);
+      const dstBranch = await Branch.findById(destinationBranch);
+      if (!srcBranch || !dstBranch) throw httpError(404, 'Branch not found.');
 
-    const transferItems = [];
-    for (const it of items) {
-      const inv = await Inventory.findById(it.inventory);
-      if (!inv) throw httpError(404, 'Product not found.');
-      if (inv.branchId && inv.branchId.toString() !== String(sourceBranch)) throw httpError(400, `${inv.productName} is not in ${srcBranch.name}.`);
-      if (!(Number(it.quantity) > 0)) throw httpError(400, `Enter a valid quantity for ${inv.productName}.`);
-      transferItems.push({ inventory: inv._id, productName: inv.productName, quantity: Number(it.quantity), unit: inv.unit });
-    }
+      const transferItems = [];
+      for (const it of items) {
+        const inv = await Inventory.findById(it.inventory);
+        if (!inv) throw httpError(404, 'Product not found.');
+        if (inv.branchId && inv.branchId.toString() !== String(sourceBranch)) throw httpError(400, `${inv.productName} is not in ${srcBranch.name}.`);
+        if (!(Number(it.quantity) > 0)) throw httpError(400, `Enter a valid quantity for ${inv.productName}.`);
+        transferItems.push({ inventory: inv._id, productName: inv.productName, quantity: Number(it.quantity), unit: inv.unit });
+      }
+      return { srcBranch, dstBranch, transferItems };
+    };
 
-    await moveStockAll(transferItems.map((it) => ({ inventoryId: it.inventory, change: -it.quantity, reason: `Transfer to ${dstBranch.name}`, branchId: srcBranch._id, user: req.user?.username, alert: true })));
-    const transfer = await StockTransfer.create({ sourceBranch, sourceBranchName: srcBranch.name, destinationBranch, destinationBranchName: dstBranch.name, items: transferItems, notes: notes || '', initiatedBy: req.user?._id, status: 'in_transit' });
-    await Notification.create({ type: 'transfer', category: 'system', title: 'Stock Transfer Initiated', message: `${transfer.transferNumber}: ${transferItems.length} items from ${srcBranch.name} to ${dstBranch.name}`, reference: transfer._id, referenceModel: 'StockTransfer', priority: 'medium', branchId: dstBranch._id });
+    await check(); // a refused transfer does not use up a number
+    const transferNumber = await nextNumber({ model: 'StockTransfer', field: 'transferNumber', prefix: 'TRF' });
+
+    const transfer = await saveAll(async () => {
+      const { srcBranch, dstBranch, transferItems } = await check();
+      await moveStockAll(transferItems.map((it) => ({ inventoryId: it.inventory, change: -it.quantity, reason: `Transfer to ${dstBranch.name}`, branchId: srcBranch._id, user: req.user?.username, alert: true })));
+      const saved = await StockTransfer.create({ transferNumber, sourceBranch, sourceBranchName: srcBranch.name, destinationBranch, destinationBranchName: dstBranch.name, items: transferItems, notes: notes || '', initiatedBy: req.user?._id, status: 'in_transit' });
+      await Notification.create({ type: 'transfer', category: 'system', title: 'Stock Transfer Initiated', message: `${transferNumber}: ${transferItems.length} items from ${srcBranch.name} to ${dstBranch.name}`, reference: saved._id, referenceModel: 'StockTransfer', priority: 'medium', branchId: dstBranch._id });
+      return saved;
+    });
 
     res.status(201).json({ success: true, message: 'Transfer initiated.', transfer });
   } catch (e) { sendError(res, e); }
@@ -138,27 +154,33 @@ async function findOrCreateInBranch(source, branchId) {
 
 exports.receiveTransfer = async (req, res) => {
   try {
-    // Changing the status first means a double click cannot add the stock twice
-    const transfer = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'received', receivedAt: new Date() }, { new: true });
-    if (!transfer) throw httpError(400, 'This transfer is not in transit.');
-    for (const it of transfer.items) {
-      const source = await Inventory.findById(it.inventory);
-      if (!source) continue;
-      const target = await findOrCreateInBranch(source, transfer.destinationBranch);
-      await moveStock({ inventoryId: target._id, change: it.quantity, reason: `Transfer ${transfer.transferNumber} received`, branchId: transfer.destinationBranch, user: req.user?.username });
-    }
+    const transfer = await saveAll(async () => {
+      // Changing the status first means a double click cannot add the stock twice
+      const found = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'received', receivedAt: new Date() }, { new: true });
+      if (!found) throw httpError(400, 'This transfer is not in transit.');
+      for (const it of found.items) {
+        const source = await Inventory.findById(it.inventory);
+        if (!source) continue;
+        const target = await findOrCreateInBranch(source, found.destinationBranch);
+        await moveStock({ inventoryId: target._id, change: it.quantity, reason: `Transfer ${found.transferNumber} received`, branchId: found.destinationBranch, user: req.user?.username });
+      }
+      return found;
+    });
     res.json({ success: true, message: 'Transfer received.', transfer });
   } catch (e) { sendError(res, e); }
 };
 
 exports.cancelTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'cancelled' }, { new: true });
-    if (!transfer) throw httpError(400, 'Only a transfer that is in transit can be cancelled.');
-    for (const it of transfer.items) {
-      if (!(await Inventory.exists({ _id: it.inventory }))) continue;
-      await moveStock({ inventoryId: it.inventory, change: it.quantity, reason: `Transfer ${transfer.transferNumber} cancelled`, branchId: transfer.sourceBranch, user: req.user?.username });
-    }
+    const transfer = await saveAll(async () => {
+      const found = await StockTransfer.findOneAndUpdate({ _id: req.params.id, status: 'in_transit' }, { status: 'cancelled' }, { new: true });
+      if (!found) throw httpError(400, 'Only a transfer that is in transit can be cancelled.');
+      for (const it of found.items) {
+        if (!(await Inventory.exists({ _id: it.inventory }))) continue;
+        await moveStock({ inventoryId: it.inventory, change: it.quantity, reason: `Transfer ${found.transferNumber} cancelled`, branchId: found.sourceBranch, user: req.user?.username });
+      }
+      return found;
+    });
     res.json({ success: true, message: 'Transfer cancelled.', transfer });
   } catch (e) { sendError(res, e); }
 };

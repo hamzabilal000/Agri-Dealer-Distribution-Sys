@@ -10,6 +10,8 @@ const { postCash } = require('../services/cashbook.service');
 const { refreshCustomer } = require('../services/customer.service');
 const { businessDate } = require('../utils/dates');
 const { httpError, sendError } = require('../utils/httpError');
+const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 // ── CUSTOMER LEDGER ──
 exports.getCustomerLedger = async (req, res) => {
@@ -195,32 +197,35 @@ exports.recordCustomerPayment = async (req, res) => {
     const pay = Math.round(Number(amount) * 100) / 100;
     if (!customerId || !(pay > 0)) throw httpError(400, 'Customer and a valid amount are required.');
     if (!['cash', 'bank_transfer'].includes(mode)) throw httpError(400, 'Invalid payment mode.');
-    const cust = await Customer.findById(customerId);
-    if (!cust) throw httpError(404, 'Customer not found');
+    const answer = await saveAll(async () => {
+      const cust = await Customer.findById(customerId);
+      if (!cust) throw httpError(404, 'Customer not found');
 
-    const owed = await refreshCustomer(cust._id);
-    if (owed <= 0) throw httpError(400, `${cust.name} does not owe any money.`);
-    if (pay > owed) throw httpError(400, `${cust.name} owes only ₨${owed.toLocaleString()}. Enter that amount or less.`);
+      const owed = await refreshCustomer(cust._id);
+      if (owed <= 0) throw httpError(400, `${cust.name} does not owe any money.`);
+      if (pay > owed) throw httpError(400, `${cust.name} owes only ₨${owed.toLocaleString()}. Enter that amount or less.`);
 
-    // Oldest bills are paid first
-    const unpaidSales = await Sale.find({ customer: cust._id, status: { $in: ['credit', 'partial'] } }).sort({ saleDate: 1 });
-    let remaining = pay;
-    for (const sale of unpaidSales) {
-      if (remaining <= 0) break;
-      const apply = Math.min(remaining, Math.round((sale.totalAmount - sale.paidAmount) * 100) / 100);
-      if (apply <= 0) continue;
-      sale.paidAmount = Math.round((sale.paidAmount + apply) * 100) / 100;
-      sale.payments.push({ amount: apply, mode, reference: reference || '', date: new Date(), notes: notes || '' });
-      sale.status = sale.paidAmount >= sale.totalAmount ? 'paid' : 'partial';
-      await sale.save();
-      remaining = Math.round((remaining - apply) * 100) / 100;
-    }
+      // Oldest bills are paid first
+      const unpaidSales = await Sale.find({ customer: cust._id, status: { $in: ['credit', 'partial'] } }).sort({ saleDate: 1 });
+      let remaining = pay;
+      for (const sale of unpaidSales) {
+        if (remaining <= 0) break;
+        const apply = Math.min(remaining, Math.round((sale.totalAmount - sale.paidAmount) * 100) / 100);
+        if (apply <= 0) continue;
+        sale.paidAmount = Math.round((sale.paidAmount + apply) * 100) / 100;
+        sale.payments.push({ amount: apply, mode, reference: reference || '', date: new Date(), notes: notes || '' });
+        sale.status = sale.paidAmount >= sale.totalAmount ? 'paid' : 'partial';
+        await sale.save();
+        remaining = Math.round((remaining - apply) * 100) / 100;
+      }
 
-    cust.outstandingBalance = await refreshCustomer(cust._id);
-    if (mode === 'cash') {
-      await postCash({ type: 'collection', description: `Collection from ${cust.name}`, amount: pay, referenceModel: 'Customer', referenceId: cust._id, branchId: req.branchId });
-    }
-    await Notification.create({ type: 'payment_received', category: 'payment_alert', title: 'Payment Received', message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, reference: cust._id, referenceModel: 'Customer', branchId: req.branchId || null });
-    res.json({ success: true, message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, customer: cust });
-  } catch (e) { sendError(res, e); }
+      cust.outstandingBalance = await refreshCustomer(cust._id);
+      if (mode === 'cash') {
+        await postCash({ type: 'collection', description: `Collection from ${cust.name}`, amount: pay, referenceModel: 'Customer', referenceId: cust._id, branchId: req.branchId });
+      }
+      await Notification.create({ type: 'payment_received', category: 'payment_alert', title: 'Payment Received', message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, reference: cust._id, referenceModel: 'Customer', branchId: req.branchId || null });
+      return { success: true, message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, customer: cust };
+    }, { cash: req.branchId || null, once: req.form });
+    res.json(answer);
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
