@@ -36,6 +36,11 @@ const userSchema = new mongoose.Schema(
       enum: ['en', 'ur'],
       default: 'en',
     },
+    // Goes up when every device must sign in again. A token with another number is refused.
+    sessionVersion: {
+      type: Number,
+      default: 0,
+    },
     lastLogin: {
       type: Date,
       default: null,

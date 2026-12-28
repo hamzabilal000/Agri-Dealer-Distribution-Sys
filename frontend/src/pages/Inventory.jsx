@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -121,7 +121,7 @@ export default function Inventory() {
     finally { setLoadingRegister(false) }
   }
 
-  const handleDelete = async (id) => { try { await api.delete(`/inventory/${id}`); toast.success('Deleted'); fetchInventory() } catch { toast.error('Failed') } }
+  const handleDelete = async () => { await api.delete(`/inventory/${deleteTarget._id}`, ONE_MINUTE); toast.success('Deleted'); fetchInventory() }
 
   const handleStock = async () => {
     if (!stockQty || Number(stockQty) <= 0) return toast.error('Enter valid quantity')
@@ -183,7 +183,7 @@ export default function Inventory() {
               <button onClick={() => setStockModal({ id: item._id, type: 'out' })} className="p-1 rounded-lg hover:bg-red-50 text-red-500" title="Stock OUT"><HiOutlineArrowDown className="w-4 h-4" /></button>
               <button onClick={() => setStockModal({ id: item._id, type: 'adjust' })} className="p-1 rounded-lg hover:bg-amber-50 text-amber-600" title="Adjust"><HiOutlineAdjustments className="w-4 h-4" /></button>
               <button onClick={() => handleEdit(item)} title="Edit" className="p-1 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlinePencil className="w-4 h-4" /></button>
-              <button onClick={() => setDeleteTarget(item._id)} title="Delete" className="p-1 rounded-lg hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>
+              <button onClick={() => setDeleteTarget(item)} title="Delete" className="p-1 rounded-lg hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>
           </tr>))}</tbody>
       </table></div></div>}
@@ -311,8 +311,9 @@ export default function Inventory() {
       <ConfirmModal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => handleDelete(deleteTarget)}
-        title="Delete this item?"
+        onConfirm={handleDelete}
+        typeText="DELETE"
+        title={`Delete product "${deleteTarget?.productName}${deleteTarget?.packagingSize ? ` (${deleteTarget.packagingSize})` : ''}"?`}
         message="This inventory item will be permanently removed from your stock records."
       />
     </div>

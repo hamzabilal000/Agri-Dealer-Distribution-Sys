@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
+import api, { ONE_MINUTE, SLOW_AFTER } from '../services/api.js'
 import toast from 'react-hot-toast'
 import { HiOutlineEye, HiOutlineEyeOff, HiOutlineLockClosed, HiOutlineUser } from 'react-icons/hi'
 
@@ -10,42 +11,67 @@ export default function Login() {
   const [form, setForm] = useState({ username: '', password: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [slow, setSlow] = useState(false)
+  const [problem, setProblem] = useState('') // shown in the form until the next try
+  const [opening, setOpening] = useState(false) // signed in, but the branch is not chosen yet
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
     setTimeout(() => setMounted(true), 100)
   }, [])
 
-  if (user) return <Navigate to="/" replace />
+  useEffect(() => {
+    if (!loading) return
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER)
+    return () => { clearTimeout(timer); setSlow(false) }
+  }, [loading])
+
+  if (user && !opening) return <Navigate to="/" replace />
+
+  const NO_ANSWER = 'No internet or server is not answering. Please try again.'
+
+  // The setup page is only for a server that really answers "no branches"
+  const openShop = async () => {
+    setLoading(true)
+    setProblem('')
+    try {
+      const { data } = await api.get('/branches', ONE_MINUTE)
+      if (!Array.isArray(data.branches)) throw new Error('Unexpected answer from the server')
+      if (data.branches.length === 0) {
+        navigate('/branch-setup')
+      } else if (data.branches.length > 1) {
+        navigate('/select-branch')
+      } else {
+        localStorage.setItem('selectedBranch', JSON.stringify(data.branches[0]))
+        localStorage.setItem('selectedBranchId', data.branches[0]._id)
+        navigate('/')
+      }
+    } catch {
+      setProblem('You are signed in, but your branches could not be loaded. Please try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (opening) return openShop()
     if (!form.username || !form.password) return toast.error('Please fill in all fields')
     setLoading(true)
+    setProblem('')
+    setOpening(true)
     try {
       const data = await login(form.username, form.password)
       if (data.success) {
         toast.success('Welcome back!')
-        try {
-          const branchRes = await (await import('../services/api.js')).default.get('/branches')
-          const branches = branchRes.data?.branches || []
-          if (branches.length === 0) {
-            navigate('/branch-setup')
-          } else if (branches.length > 1) {
-            navigate('/select-branch')
-          } else {
-            localStorage.setItem('selectedBranch', JSON.stringify(branches[0]))
-            localStorage.setItem('selectedBranchId', branches[0]._id)
-            navigate('/')
-          }
-        } catch {
-          navigate('/branch-setup')
-        }
-      } else {
-        toast.error(data.message || 'Login failed')
+        return await openShop()
       }
+      setOpening(false)
+      toast.error(data.message || 'Login failed')
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Login failed. Please try again.')
+      setOpening(false)
+      if (err.response) toast.error(err.response.data?.message || 'Login failed. Please try again.')
+      else setProblem(NO_ANSWER)
     } finally {
       setLoading(false)
     }
@@ -263,8 +289,10 @@ export default function Login() {
                     }} />
                     Signing in...
                   </>
-                ) : 'Sign In →'}
+                ) : problem ? 'Try again' : 'Sign In →'}
               </button>
+              {slow && <p role="status" style={{ textAlign: 'center', fontSize: '14px', color: '#17342c' }}>Server is starting, please wait</p>}
+              {problem && <p role="alert" style={{ textAlign: 'center', fontSize: '14px', fontWeight: '600', color: '#dc2626' }}>{problem}</p>}
             </form>
           </div>
 

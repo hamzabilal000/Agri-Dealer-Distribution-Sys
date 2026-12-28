@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -38,7 +38,7 @@ export default function Customers() {
   }
 
   const handleEdit = (c) => { setForm({ name: c.name, phone: c.phone||'', email: c.email||'', address: c.address||'', cnic: c.cnic||'', type: c.type||'regular', creditLimit: c.creditLimit||'', notes: c.notes||'' }); setEditing(c._id); setShowModal(true) }
-  const handleDelete = async (id) => { try { await api.delete(`/customers/${id}`); toast.success('Deleted'); fetch() } catch (err) { toast.error(err.response?.data?.message || 'Failed') } }
+  const handleDelete = async () => { await api.delete(`/customers/${deleteTarget._id}`, ONE_MINUTE); toast.success('Deleted'); fetch() }
 
   const handleCollect = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')
@@ -77,7 +77,7 @@ export default function Customers() {
               <div className="flex items-center gap-1">
                 {c.outstandingBalance > 0 && <button onClick={() => { setPayModal(c); setPayAmt('') }} className="p-2 rounded-lg hover:bg-emerald-50 text-emerald-600 transition-colors" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
                 <button onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
-                <button onClick={() => setDeleteTarget(c._id)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
+                <button onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
               </div>
             </div>
           </div>
@@ -119,8 +119,9 @@ export default function Customers() {
       <ConfirmModal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => handleDelete(deleteTarget)}
-        title="Delete this customer?"
+        onConfirm={handleDelete}
+        typeText="DELETE"
+        title={`Delete customer "${deleteTarget?.name}"?`}
         message="This customer record will be permanently removed. Any outstanding balance data will be lost."
       />
     </div>

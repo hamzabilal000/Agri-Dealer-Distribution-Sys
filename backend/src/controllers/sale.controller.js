@@ -2,6 +2,7 @@ const Sale = require('../models/Sale');
 const Customer = require('../models/Customer');
 const Inventory = require('../models/Inventory');
 const Notification = require('../models/Notification');
+const DeletedRecord = require('../models/DeletedRecord');
 const { postCash } = require('../services/cashbook.service');
 const { moveStockAll, isExpired } = require('../services/stock.service');
 const { refreshCustomer } = require('../services/customer.service');
@@ -221,9 +222,23 @@ exports.updateSale = async (req, res) => {
 };
 
 // ── DELETE SALE ──
+async function keepCopy(sale, user) {
+  try {
+    await DeletedRecord.updateOne(
+      { _id: sale._id },
+      { $set: { type: 'sale', number: sale.invoiceNumber, branchId: sale.branchId, record: sale.toObject({ virtuals: false }), deletedBy: user || '', deletedAt: new Date() } },
+      { upsert: true, runValidators: true },
+    );
+  } catch (error) {
+    console.error('Could not keep a copy of the bill:', error);
+    throw httpError(500, 'Could not save a copy of this bill, so it was not deleted. Please try again.');
+  }
+}
+
 exports.deleteSale = async (req, res) => {
   try {
     const sale = await findSale(req);
+    await keepCopy(sale, req.user?.username);
     // Remove the bill first, so clicking delete twice can never put the stock back twice
     const removed = await Sale.findOneAndDelete({ _id: sale._id });
     if (!removed) throw httpError(404, 'Sale not found.');

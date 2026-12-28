@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import { HiOutlineOfficeBuilding, HiOutlinePlus, HiOutlineCheck, HiOutlineX } from 'react-icons/hi'
 
@@ -8,6 +8,7 @@ export default function BranchSelector() {
   const navigate = useNavigate()
   const [branches, setBranches] = useState([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [mounted, setMounted] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
   const [newBranch, setNewBranch] = useState({ name: '', code: '', address: '', phone: '', manager: '' })
@@ -20,14 +21,16 @@ export default function BranchSelector() {
 
   const fetchBranches = async () => {
     try {
-      const { data } = await api.get('/branches')
-      setBranches(data.branches || [])
+      const { data } = await api.get('/branches', ONE_MINUTE)
+      if (!Array.isArray(data.branches)) throw new Error('Unexpected answer from the server')
+      setFailed(false)
+      setBranches(data.branches)
       // If only one branch, auto-select it
-      if (data.branches?.length === 1) {
+      if (data.branches.length === 1) {
         selectBranch(data.branches[0])
       }
     } catch {
-      toast.error('Could not load branches')
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -68,6 +71,24 @@ export default function BranchSelector() {
           borderTop: '4px solid #22a76b', borderRadius: '50%',
           animation: 'spin 1s linear infinite',
         }} />
+      </div>
+    )
+  }
+
+  // Not the same as "no branches": the list could not be loaded
+  if (failed) {
+    return (
+      <div role="alert" style={{
+        minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '24px', textAlign: 'center',
+        background: 'linear-gradient(135deg, #0a1f14 0%, #164228 40%, #1a5035 70%, #0e2d1b 100%)',
+      }}>
+        <p style={{ fontSize: '15px', color: 'rgba(255,255,255,0.85)' }}>No internet or server is not answering</p>
+        <button onClick={() => { setLoading(true); fetchBranches() }} style={{
+          padding: '12px 28px', borderRadius: '12px', border: 'none', cursor: 'pointer',
+          background: '#22a76b', color: 'white', fontWeight: '700', fontSize: '15px',
+        }}>
+          Try again
+        </button>
       </div>
     )
   }

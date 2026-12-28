@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -59,17 +59,18 @@ export default function BranchManagement() {
     } catch (err) { toast.error(err.response?.data?.message || 'Error') } finally { setSaving(false) }
   }
   const handleEdit = (b) => { setForm({ name: b.name, code: b.code, address: b.address || '', phone: b.phone || '', manager: b.manager || '', baseCurrency: b.baseCurrency || 'PKR' }); setEditing(b._id); setShowModal(true) }
-  const handleDelete = async (id) => { await api.delete(`/branches/${id}`); toast.success('Deactivated'); fetchAll() }
+  const handleDelete = async (id) => { await api.delete(`/branches/${id}`, ONE_MINUTE); toast.success('Deactivated'); fetchAll() }
 
   // Hard delete current branch
   const handleHardDelete = async (branchId, branchName) => {
+    // An error here is shown in the question box
+    await api.delete(`/branches/${branchId}/hard`, { ...ONE_MINUTE, data: { name: branchName } })
+    toast.success(`Branch "${branchName}" deleted permanently`)
+    // Clear selection and redirect
+    localStorage.removeItem('selectedBranch')
+    localStorage.removeItem('selectedBranchId')
+    selectBranch(null)
     try {
-      await api.delete(`/branches/${branchId}/hard`)
-      toast.success(`Branch "${branchName}" deleted permanently`)
-      // Clear selection and redirect
-      localStorage.removeItem('selectedBranch')
-      localStorage.removeItem('selectedBranchId')
-      selectBranch(null)
       // Check remaining branches
       const { data } = await api.get('/branches')
       if (data.branches?.length === 0) {
@@ -80,8 +81,8 @@ export default function BranchManagement() {
       } else {
         navigate('/select-branch')
       }
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete branch')
+    } catch {
+      navigate('/select-branch')
     }
   }
 
@@ -142,8 +143,8 @@ export default function BranchManagement() {
           {b.phone && <p className="text-xs text-gv-muted mb-1">📞 {b.phone}</p>}
           <div className="flex justify-end gap-1 mt-3 pt-3 border-t border-gv-border">
             <button onClick={() => handleEdit(b)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600" title="Edit"><HiOutlinePencil className="w-4 h-4" /></button>
-            {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleDelete(b._id), title: 'Deactivate this branch?', message: 'This branch will be deactivated. You can reactivate it later if needed.' })} className="p-2 rounded-lg hover:bg-amber-50 text-amber-500" title="Deactivate"><HiOutlineX className="w-4 h-4" /></button>}
-            <button onClick={() => setConfirmAction({ onConfirm: () => handleHardDelete(b._id, b.name), title: `Delete "${b.name}" permanently?`, message: `⚠️ This will permanently delete this branch and ALL its data — inventory, sales, purchases, customers, payables, and more. This action CANNOT be undone.`, variant: 'danger' })} className="p-2 rounded-lg hover:bg-red-50 text-red-500" title="Delete permanently"><HiOutlineTrash className="w-4 h-4" /></button>
+            {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleDelete(b._id), typeText: b.name, confirmText: 'Deactivate', title: `Deactivate "${b.name}"?`, message: 'This branch will be deactivated. You can reactivate it later if needed.' })} className="p-2 rounded-lg hover:bg-amber-50 text-amber-500" title="Deactivate"><HiOutlineX className="w-4 h-4" /></button>}
+            {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleHardDelete(b._id, b.name), typeText: b.name, confirmText: 'Delete', title: `Delete "${b.name}" permanently?`, message: `⚠️ This will permanently delete this branch and ALL its data — inventory, sales, purchases, customers, payables, and more. This action CANNOT be undone.`, variant: 'danger' })} className="p-2 rounded-lg hover:bg-red-50 text-red-500" title="Delete permanently"><HiOutlineTrash className="w-4 h-4" /></button>}
           </div>
         </div>)}
         {/* Create Another Branch card */}
@@ -239,7 +240,8 @@ export default function BranchManagement() {
         onConfirm={() => confirmAction?.onConfirm()}
         title={confirmAction?.title || 'Are you sure?'}
         message={confirmAction?.message || 'This action cannot be undone.'}
-        confirmText={confirmAction?.title?.includes('Deactivate') ? 'Deactivate' : 'Confirm'}
+        typeText={confirmAction?.typeText}
+        confirmText={confirmAction?.confirmText || 'Confirm'}
       />
     </div>
   )

@@ -1,10 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE, SLOW_AFTER } from '../services/api.js'
 
 const AuthContext = createContext(null)
-
-const SLOW_AFTER = 8000 // the server can be asleep and slow to wake up
-const STOP_AFTER = 60000
 
 const firstStep = () => (localStorage.getItem('token') ? 'running' : 'done')
 
@@ -24,7 +21,7 @@ export function AuthProvider({ children }) {
 
     const verify = async () => {
       try {
-        const { data } = await api.get('/auth/verify', { timeout: STOP_AFTER, signal: controller.signal })
+        const { data } = await api.get('/auth/verify', { ...ONE_MINUTE, signal: controller.signal })
         if (!data.success) throw new Error('Unexpected answer from the server')
         setUser(data.user)
         setCheck('done')
@@ -68,7 +65,7 @@ export function AuthProvider({ children }) {
   }
 
   const login = async (username, password) => {
-    const { data } = await api.post('/auth/login', { username, password })
+    const { data } = await api.post('/auth/login', { username, password }, ONE_MINUTE)
     if (data.success) {
       localStorage.setItem('token', data.token)
       setUser(data.user)
@@ -80,6 +77,16 @@ export function AuthProvider({ children }) {
     try {
       await api.post('/auth/logout')
     } catch { /* ignore */ }
+    forgetLogin()
+  }
+
+  // Throws when the server did not do it, so the question box can show the error
+  const logoutAll = async () => {
+    await api.post('/auth/logout-all', {}, ONE_MINUTE)
+    forgetLogin()
+  }
+
+  const forgetLogin = () => {
     localStorage.removeItem('token')
     localStorage.removeItem('selectedBranch')
     localStorage.removeItem('selectedBranchId')
@@ -101,7 +108,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={{
       user, loading: check === 'running' || check === 'slow', slow: check === 'slow', failed: check === 'failed',
-      retryCheck, login, logout, checkAuth, selectedBranch, selectBranch,
+      retryCheck, login, logout, logoutAll, checkAuth, selectedBranch, selectBranch,
     }}>
       {children}
     </AuthContext.Provider>

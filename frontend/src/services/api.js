@@ -1,5 +1,9 @@
 import axios from 'axios'
 
+// For actions the user waits on: the server can be asleep, but never wait forever
+export const ONE_MINUTE = { timeout: 60000 }
+export const SLOW_AFTER = 8000 // when to say that the server is starting
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
   withCredentials: true,
@@ -24,7 +28,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // An answer to an older token must not remove the new one (the password was just changed)
+    const token = localStorage.getItem('token')
+    const older = token && error.config?.headers?.Authorization !== `Bearer ${token}`
+    if (error.response?.status === 401 && !older) {
       localStorage.removeItem('token')
       if (window.location.pathname !== '/login') {
         window.location.href = '/login'

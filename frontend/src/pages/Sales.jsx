@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
-import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil, HiOutlineExclamation } from 'react-icons/hi'
+import ConfirmModal from '../components/ConfirmModal.jsx'
+import { billEffects } from '../utils/deleteInfo.js'
+import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -29,7 +31,6 @@ export default function Sales() {
   const [saving, setSaving] = useState(false)
   const [editSale, setEditSale] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
-  const [deleting, setDeleting] = useState(false)
 
   const fetchSales = useCallback(async () => {
     try { const { data } = await api.get('/sales', { params: { search, status: statusFilter } }); setSales(data.sales) }
@@ -101,12 +102,9 @@ export default function Sales() {
   }
 
   const handleDelete = async () => {
-    setDeleting(true)
-    try {
-      await api.delete(`/sales/${deleteConfirm._id}`)
-      toast.success('Invoice deleted!')
-      setDeleteConfirm(null); fetchSales()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error deleting') } finally { setDeleting(false) }
+    await api.delete(`/sales/${deleteConfirm._id}`, ONE_MINUTE)
+    toast.success('Invoice deleted!')
+    fetchSales()
   }
 
   const statusColor = (s) => s === 'paid' ? 'bg-emerald-100 text-emerald-700' : s === 'credit' ? 'bg-red-100 text-red-700' : s === 'partial' ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-700'
@@ -259,22 +257,16 @@ export default function Sales() {
       </Modal>
 
       {/* Delete Confirmation Modal */}
-      <Modal open={!!deleteConfirm} onClose={() => setDeleteConfirm(null)} size="sm">
-        {deleteConfirm && <>
-        <div className="p-6 text-center space-y-4">
-          <div className="mx-auto w-14 h-14 rounded-full bg-red-100 flex items-center justify-center"><HiOutlineExclamation className="w-8 h-8 text-red-600" /></div>
-          <div>
-            <h3 className="text-lg font-bold text-gv-text">Delete Invoice?</h3>
-            <p className="text-sm text-gv-muted mt-1">Are you sure you want to delete <span className="font-bold text-red-600">{deleteConfirm.invoiceNumber}</span>?</p>
-            <p className="text-xs text-gv-muted mt-1">This will restore stock and reverse all payments. This action cannot be undone.</p>
-          </div>
-          <div className="flex justify-center gap-3 pt-2">
-            <button onClick={() => setDeleteConfirm(null)} className="px-5 py-2.5 rounded-lg border border-gv-border text-sm font-semibold hover:bg-gv-bg">Cancel</button>
-            <button onClick={handleDelete} disabled={deleting} className="px-6 py-2.5 rounded-lg bg-red-600 text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50">{deleting ? 'Deleting...' : 'Delete'}</button>
-          </div>
-        </div>
-        </>}
-      </Modal>
+      <ConfirmModal
+        open={!!deleteConfirm}
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={handleDelete}
+        typeText={deleteConfirm?.invoiceNumber}
+        title={`Delete bill ${deleteConfirm?.invoiceNumber}?`}
+        message="This action cannot be undone."
+      >
+        {deleteConfirm && <DeleteDetails sale={deleteConfirm} />}
+      </ConfirmModal>
 
       {/* Collect Payment Modal */}
       <Modal open={!!payModal} onClose={() => setPayModal(null)} size="sm">
@@ -287,5 +279,18 @@ export default function Sales() {
         </>}
       </Modal>
     </div>
+  )
+}
+
+function DeleteDetails({ sale }) {
+  const { stock, khata, cash } = billEffects(sale)
+  const lines = [
+    ['Customer', sale.customerName], ['Date', sale.saleDate ? new Date(sale.saleDate).toLocaleDateString() : '—'], ['Total', fmt(sale.totalAmount)],
+    ['Stock', stock], ['Khata', khata], ['Cash', cash],
+  ]
+  return (
+    <dl className="mt-3 space-y-1.5 text-sm">
+      {lines.map(([name, value]) => <div key={name} className="flex gap-3"><dt className="w-20 flex-shrink-0 text-gv-muted">{name}</dt><dd className="min-w-0 break-words font-semibold text-gv-text">{value}</dd></div>)}
+    </dl>
   )
 }

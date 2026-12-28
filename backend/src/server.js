@@ -10,6 +10,7 @@ const path = require('path');
 const { connectDatabase } = require('./config/db');
 const { seedAdmin } = require('./utils/seed');
 const { errorHandler, notFoundHandler } = require('./middleware/error.middleware');
+const { protect } = require('./middleware/auth.middleware');
 const { extractBranchId } = require('./middleware/branch.middleware');
 
 // Import Routes
@@ -71,8 +72,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 app.use(morgan('dev'));
 
-// Static Files for Uploads
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Static Files for Uploads (company papers, so login is needed)
+app.use('/uploads', protect, express.static(path.join(__dirname, 'uploads')));
 
 // Health Check
 app.get('/health', (req, res) => {

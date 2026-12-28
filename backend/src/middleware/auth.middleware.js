@@ -31,6 +31,11 @@ const protect = async (req, res, next) => {
       });
     }
 
+    // Tokens made before session versions existed have no number, which counts as 0
+    if ((decoded.sessionVersion || 0) !== (user.sessionVersion || 0)) {
+      return res.status(401).json({ success: false, message: 'You were logged out. Please login again.' });
+    }
+
     req.user = user;
     next();
   } catch (error) {

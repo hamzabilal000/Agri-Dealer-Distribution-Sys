@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -49,9 +49,8 @@ export default function Companies() {
 
   const handleEdit = (c) => { setForm({ name: c.name, dealershipDetails: c.dealershipDetails || '', contactPerson: c.contactPerson || '', phone: c.phone || '', email: c.email || '', address: c.address || '', ntnNumber: c.ntnNumber || '', notes: c.notes || '' }); setEditing(c._id); setShowModal(true) }
 
-  const handleDelete = async (id) => {
-    try { await api.delete(`/companies/${id}`); toast.success('Company deleted'); fetchCompanies() }
-    catch { toast.error('Failed to delete') }
+  const handleDelete = async () => {
+    await api.delete(`/companies/${deleteTarget._id}`, ONE_MINUTE); toast.success('Company deleted'); fetchCompanies()
   }
 
   const handleUpload = async (e) => {
@@ -120,7 +119,7 @@ export default function Companies() {
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-1">
                         <button onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
-                        <button onClick={() => setDeleteTarget(c._id)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
+                        <button onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
                       </div>
                     </td>
                   </tr>
@@ -195,8 +194,9 @@ export default function Companies() {
       <ConfirmModal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => handleDelete(deleteTarget)}
-        title="Delete this company?"
+        onConfirm={handleDelete}
+        typeText="DELETE"
+        title={`Delete company "${deleteTarget?.name}"?`}
         message="This company and its associated data will be permanently removed."
       />
     </div>

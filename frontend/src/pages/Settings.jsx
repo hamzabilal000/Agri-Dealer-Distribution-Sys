@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import api from '../services/api.js'
 import toast from 'react-hot-toast'
-import { HiOutlineCog, HiOutlineUser, HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeOff } from 'react-icons/hi'
+import ConfirmModal from '../components/ConfirmModal.jsx'
+import { HiOutlineCog, HiOutlineUser, HiOutlineLockClosed, HiOutlineEye, HiOutlineEyeOff, HiOutlineLogout } from 'react-icons/hi'
 
 export default function Settings() {
-  const { user, checkAuth } = useAuth()
+  const { user, checkAuth, logoutAll } = useAuth()
+  const [askLogoutAll, setAskLogoutAll] = useState(false)
 
   // Profile form
   const [username, setUsername] = useState(user?.username || '')
@@ -49,6 +51,7 @@ export default function Settings() {
     try {
       const { data } = await api.put('/auth/profile', { currentPassword, newPassword })
       if (data.success) {
+        localStorage.setItem('token', data.token) // the old token stopped working on every device
         toast.success('Password changed successfully!')
         setCurrentPassword('')
         setNewPassword('')
@@ -178,6 +181,34 @@ export default function Settings() {
           </div>
         </form>
       </div>
+
+      {/* Devices Section */}
+      <div className="bg-white rounded-2xl border border-gv-border shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-gv-bg/50 border-b border-gv-border flex items-center gap-3">
+          <HiOutlineLogout className="w-5 h-5 text-gv-primary" />
+          <h2 className="text-base font-bold text-gv-text">Devices</h2>
+        </div>
+        <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <p className="text-sm text-gv-muted">Use this if a phone is lost or someone else knows the login.</p>
+          <button
+            type="button"
+            onClick={() => setAskLogoutAll(true)}
+            className="px-6 py-2.5 rounded-xl bg-red-600 text-white font-semibold text-sm hover:bg-red-700 transition-colors shadow-lg shadow-red-600/20 flex-shrink-0"
+          >
+            Log out of all devices
+          </button>
+        </div>
+      </div>
+
+      <ConfirmModal
+        open={askLogoutAll}
+        onClose={() => setAskLogoutAll(false)}
+        onConfirm={logoutAll}
+        title="Log out of all devices?"
+        message="Every phone and computer will be logged out, this one too. You will need the password to sign in again."
+        confirmText="Log out"
+        icon={HiOutlineLogout}
+      />
     </div>
   )
 }

@@ -57,6 +57,11 @@ exports.hardDeleteBranch = async (req, res) => {
     const branchId = req.params.id;
     const b = await Branch.findById(branchId);
     if (!b) return res.status(404).json({ success: false, message: 'Branch not found.' });
+    if (b.isMain) return res.status(400).json({ success: false, message: 'The main branch cannot be deleted.' });
+    if (!(await Branch.exists({ _id: { $ne: b._id }, isActive: true }))) {
+      return res.status(400).json({ success: false, message: 'This is the last active branch, so it cannot be deleted.' });
+    }
+    if (req.body?.name !== b.name) return res.status(400).json({ success: false, message: 'The branch name does not match. Nothing was deleted.' });
 
     // Delete all branch-scoped data
     await Promise.all([

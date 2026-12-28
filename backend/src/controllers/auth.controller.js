@@ -2,8 +2,8 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
 // Generate JWT Token
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
+const generateToken = (user) => {
+  return jwt.sign({ id: user._id, sessionVersion: user.sessionVersion || 0 }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   });
 };
@@ -53,7 +53,7 @@ exports.login = async (req, res) => {
     await user.save({ validateBeforeSave: false });
 
     // Generate token
-    const token = generateToken(user._id);
+    const token = generateToken(user);
 
     // Set cookie
     res.cookie('token', token, cookieOptions);
@@ -91,6 +91,18 @@ exports.logout = async (req, res) => {
     success: true,
     message: 'Logged out successfully.',
   });
+};
+
+// @desc    Logout every device, this one too
+// @route   POST /api/auth/logout-all
+exports.logoutAll = async (req, res) => {
+  try {
+    await User.updateOne({ _id: req.user._id }, { $inc: { sessionVersion: 1 } });
+    res.cookie('token', '', { httpOnly: true, expires: new Date(0) });
+    res.status(200).json({ success: true, message: 'Logged out of all devices.' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 // @desc    Get current user
@@ -149,12 +161,13 @@ exports.updateProfile = async (req, res) => {
       }
       const isMatch = await user.comparePassword(currentPassword);
       if (!isMatch) {
-        return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+        return res.status(400).json({ success: false, message: 'Current password is incorrect.' }); // 401 would log the owner out
       }
       if (newPassword.length < 6) {
         return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
       }
       user.password = newPassword;
+      user.sessionVersion = (user.sessionVersion || 0) + 1; // logs out every other device
     }
 
     // Update username if provided
@@ -173,9 +186,14 @@ exports.updateProfile = async (req, res) => {
 
     await user.save();
 
+    // This device stays signed in with a new token
+    const token = newPassword ? generateToken(user) : undefined;
+    if (token) res.cookie('token', token, cookieOptions);
+
     res.status(200).json({
       success: true,
       message: 'Profile updated successfully.',
+      ...(token && { token }),
       user: {
         id: user._id,
         username: user.username,

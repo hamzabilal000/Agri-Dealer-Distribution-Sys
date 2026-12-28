@@ -4,6 +4,8 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
 const DB = process.env.TEST_MONGODB_URI || `mongodb://127.0.0.1:27017/gv_test_${Date.now()}`;
@@ -178,7 +180,7 @@ test('profit uses the real cost', async () => {
 });
 
 test('the default login does not come back after the username is changed', async () => {
-  await call('PUT', '/auth/profile', { username: 'haider', currentPassword: 'first-pass', newPassword: 'second-pass' });
+  token = (await call('PUT', '/auth/profile', { username: 'haider', currentPassword: 'first-pass', newPassword: 'second-pass' })).token;
   await stop();
   await start();
   const login = (username, password) => call('POST', '/auth/login', { username, password }, null);
@@ -235,4 +237,122 @@ test('register products replace the sample ones, and undo brings them back', asy
   assert.ok(!items.some((i) => i.productName.startsWith('Ardent')));
   await load();
   assert.ok((await names()).some((i) => i.productName.startsWith('Ardent')));
+});
+
+// ── Safe delete and safe login. The database is still connected from the test above. ──
+const rows = (name, filter = {}) => mongoose.connection.db.collection(name).countDocuments(filter);
+const oid = (id) => new mongoose.Types.ObjectId(id);
+const verify = async (withToken) => (await fetch(`${API}/auth/verify`, { headers: { authorization: `Bearer ${withToken}` } })).status;
+const signIn = async (password) => (await call('POST', '/auth/login', { username: 'haider', password }, null)).token;
+
+test('the main branch and the last active branch cannot be erased', async () => {
+  const before = await rows('sales', { branchId: oid(branchA) });
+  assert.ok(before > 0);
+  assert.equal((await call('DELETE', `/branches/${branchA}/hard`, { name: 'Vehari' })).status, 400);
+
+  // Old data can have no main branch at all. Then only the "last active" rule protects the shop.
+  const branches = mongoose.connection.db.collection('branches');
+  await branches.updateOne({ _id: oid(branchA) }, { $set: { isMain: false } });
+  const others = (await branches.find({ _id: { $ne: oid(branchA) }, isActive: true }).toArray()).map((b) => b._id);
+  await branches.updateMany({ _id: { $in: others } }, { $set: { isActive: false } });
+  const last = await call('DELETE', `/branches/${branchA}/hard`, { name: 'Vehari' });
+  assert.equal(last.status, 400);
+  assert.match(last.message, /last active/);
+  await branches.updateOne({ _id: oid(branchA) }, { $set: { isMain: true } });
+  await branches.updateMany({ _id: { $in: others } }, { $set: { isActive: true } });
+  assert.equal(await rows('sales', { branchId: oid(branchA) }), before);
+});
+
+test('a branch is erased only with its exact name, and other branches stay', async () => {
+  const branch = (await call('POST', '/branches', { name: 'Test Mandi', code: 'TMD' })).branch._id;
+  await call('POST', '/customers', { name: 'Mandi customer' }, branch);
+  const others = await rows('customers', { branchId: oid(branchA) });
+  for (const body of [undefined, {}, { name: '' }, { name: 'test mandi' }, { name: 'Vehari' }, { name: { $ne: '' } }]) {
+    assert.equal((await call('DELETE', `/branches/${branch}/hard`, body)).status, 400);
+  }
+  assert.equal(await rows('branches', { _id: oid(branch) }), 1);
+  assert.equal(await rows('customers', { branchId: oid(branch) }), 1);
+
+  assert.equal((await call('DELETE', `/branches/${branch}/hard`, { name: 'Test Mandi' })).status, 200);
+  assert.equal(await rows('branches', { _id: oid(branch) }), 0);
+  assert.equal(await rows('customers', { branchId: oid(branch) }), 0);
+  assert.equal(await rows('customers', { branchId: oid(branchA) }), others);
+});
+
+test('a full copy of a bill is kept, once, before it is deleted', async () => {
+  const id = await addItem('Copy item', 50);
+  const { sale } = await sell([{ inventory: id, quantity: 4 }], { notes: 'keep me' });
+  const results = await Promise.all([1, 2, 3].map(() => call('DELETE', `/sales/${sale._id}`)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 404, 404]);
+  assert.equal(await stock(id), 50, 'stock comes back once');
+  const copies = await mongoose.connection.db.collection('deletedrecords').find({ number: sale.invoiceNumber }).toArray();
+  assert.equal(copies.length, 1);
+  assert.ok(copies[0].deletedAt instanceof Date);
+  const { record } = copies[0];
+  assert.deepEqual([record.totalAmount, record.notes, record.items[0].quantity, record.payments[0].amount], [6000, 'keep me', 4, 6000]);
+});
+
+test('no copy, no delete', async () => {
+  const id = await addItem('No copy item', 50);
+  const { sale } = await sell([{ inventory: id, quantity: 5 }]);
+  const money = await cash();
+  const { db } = mongoose.connection;
+  await db.command({ collMod: 'deletedrecords', validator: { blocked: true } }); // the database refuses every copy
+  const refused = await call('DELETE', `/sales/${sale._id}`);
+  await db.command({ collMod: 'deletedrecords', validator: {} });
+  assert.equal(refused.status, 500);
+  assert.match(refused.message, /not deleted/);
+  assert.equal((await call('GET', `/sales/${sale._id}`)).status, 200);
+  assert.equal(await stock(id), 45);
+  assert.equal(await cash(), money);
+  assert.equal((await call('DELETE', `/sales/${sale._id}`)).status, 200);
+  assert.equal(await stock(id), 50);
+});
+
+test('an old token still works, and a changed password logs out every other device', async () => {
+  await mongoose.connection.db.collection('users').updateOne({ username: 'haider' }, { $unset: { sessionVersion: '' } }); // a user from before this update
+  const user = await mongoose.connection.db.collection('users').findOne({ username: 'haider' });
+  const oldToken = jwt.sign({ id: user._id }, 'test', { expiresIn: '7d' });
+  assert.equal(await verify(oldToken), 200);
+
+  token = await signIn('second-pass');
+  const phone = await signIn('second-pass');
+  const wrong = await call('PUT', '/auth/profile', { currentPassword: 'not-it', newPassword: 'third-pass' });
+  assert.equal(wrong.status, 400);
+  assert.equal(await verify(phone), 200, 'a wrong password logs nobody out');
+  assert.equal((await call('PUT', '/auth/profile', { fullName: 'Haider' })).token, undefined);
+  assert.equal(await verify(phone), 200, 'a new name logs nobody out');
+
+  const changed = await call('PUT', '/auth/profile', { currentPassword: 'second-pass', newPassword: 'third-pass' });
+  assert.equal(changed.status, 200);
+  assert.equal(await verify(changed.token), 200);
+  for (const t of [oldToken, token, phone]) assert.equal(await verify(t), 401);
+  token = changed.token;
+});
+
+test('logout ends one device, log out of all devices ends all', async () => {
+  const phone = await signIn('third-pass');
+  await call('POST', '/auth/logout');
+  assert.equal(await verify(phone), 200);
+  assert.equal((await fetch(`${API}/auth/logout-all`, { method: 'POST' })).status, 401);
+  assert.equal(await verify(phone), 200);
+  assert.equal((await call('POST', '/auth/logout-all')).status, 200);
+  assert.equal(await verify(phone), 401);
+  assert.equal(await verify(token), 401);
+  token = await signIn('third-pass');
+  assert.equal(await verify(token), 200);
+});
+
+test('uploaded files need a login', async () => {
+  const file = path.join(__dirname, '../src/uploads/documents', `test-${Date.now()}.txt`);
+  fs.writeFileSync(file, 'company paper');
+  try {
+    const url = `http://127.0.0.1:${PORT}/uploads/documents/${path.basename(file)}`;
+    assert.equal((await fetch(url)).status, 401);
+    const res = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), 'company paper');
+  } finally {
+    fs.unlinkSync(file);
+  }
 });

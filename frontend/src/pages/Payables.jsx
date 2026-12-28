@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -51,9 +51,8 @@ export default function Payables() {
     } catch (err) { toast.error(err.response?.data?.message || 'Failed') }
   }
 
-  const handleDelete = async (id) => {
-    try { await api.delete(`/payables/${id}`); toast.success('Deleted'); fetchPayables() }
-    catch (err) { toast.error(err.response?.data?.message || 'Failed') }
+  const handleDelete = async () => {
+    await api.delete(`/payables/${deleteTarget._id}`, ONE_MINUTE); toast.success('Deleted'); fetchPayables()
   }
 
   const fmt = (n) => `₨${(Number(n) || 0).toLocaleString()}`
@@ -179,7 +178,7 @@ export default function Payables() {
                         }}>
                           <HiOutlinePencil style={{ width: '14px', height: '14px' }} />
                         </button>
-                        <button onClick={() => setDeleteTarget(p._id)} style={{
+                        <button onClick={() => setDeleteTarget(p)} style={{
                           padding: '6px', borderRadius: '8px', border: 'none',
                           background: '#fef2f2', color: '#dc2626', cursor: 'pointer',
                           transition: 'all 0.2s', display: 'flex',
@@ -337,8 +336,9 @@ export default function Payables() {
       <ConfirmModal
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => handleDelete(deleteTarget)}
-        title="Delete this bill?"
+        onConfirm={handleDelete}
+        typeText="DELETE"
+        title={`Delete the ${fmt(deleteTarget?.amount)} bill of "${deleteTarget?.companyName}"?`}
         message="This payable record will be permanently removed. This action cannot be undone."
       />
     </div>
