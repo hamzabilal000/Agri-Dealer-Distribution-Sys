@@ -52,6 +52,11 @@ cd ml-service && python check_photos.py my_photos          # accuracy on your ow
 
 To retrain the photo model, see `ml-service/training/README.md`.
 
+## Backups
+
+The database is backed up every night from a separate **private** repository. Its README explains how to run and restore a backup.
+This repository is public: never put a backup, a password or the database address here.
+
 ## Products from the shop's register
 
 `backend/src/data/register-products.json` holds the 316 product names from the handwritten register.

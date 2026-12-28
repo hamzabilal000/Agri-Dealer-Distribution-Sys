@@ -37,3 +37,10 @@ venv/
 
 # ML models (large binary files - excluded only if >100MB)
 # ml-service/greenvault_model/*.pkl
+
+# database backups never belong here, this repository is public
+*.gpg
+*.bson
+*.bson.gz
+*.archive
+dump/
