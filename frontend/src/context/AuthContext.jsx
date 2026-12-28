@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import api, { ONE_MINUTE, SLOW_AFTER } from '../services/api.js'
+import { dropAllChats } from '../utils/savedChat.js'
 
 const AuthContext = createContext(null)
 
@@ -30,6 +31,7 @@ export function AuthProvider({ children }) {
         // Only a 401 means the login is over. Anything else keeps it for the next try.
         if (err.response?.status === 401) {
           localStorage.removeItem('token')
+          dropAllChats()
           setCheck('done')
         } else {
           setCheck('failed')
@@ -88,6 +90,7 @@ export function AuthProvider({ children }) {
 
   const forgetLogin = () => {
     localStorage.removeItem('token')
+    dropAllChats()
     localStorage.removeItem('selectedBranch')
     localStorage.removeItem('selectedBranchId')
     setUser(null)

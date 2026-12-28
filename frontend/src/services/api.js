@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { dropAllChats } from '../utils/savedChat.js'
 
 // For actions the user waits on: the server can be asleep, but never wait forever
 export const ONE_MINUTE = { timeout: 60000 }
@@ -33,6 +34,7 @@ api.interceptors.response.use(
     const older = token && error.config?.headers?.Authorization !== `Bearer ${token}`
     if (error.response?.status === 401 && !older) {
       localStorage.removeItem('token')
+      dropAllChats()
       if (window.location.pathname !== '/login') {
         window.location.href = '/login'
       }

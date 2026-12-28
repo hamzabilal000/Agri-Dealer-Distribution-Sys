@@ -4,6 +4,8 @@ import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutline
 import api, { ONE_MINUTE } from '../services/api.js'
 import { newId, savedText } from '../utils/useFormId.js'
 import { shrinkPhoto } from '../utils/photo.js'
+import { loadChat, saveChat, dropChat } from '../utils/savedChat.js'
+import { useAuth } from '../context/AuthContext.jsx'
 import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
 import WordsModal from '../components/ai/WordsModal.jsx'
 import QuestionsModal from '../components/ai/QuestionsModal.jsx'
@@ -20,26 +22,33 @@ const START = [
 ]
 
 export default function AIPrediction() {
-  const [messages, setMessages] = useState([])
+  const branchId = useAuth().selectedBranch?._id || ''
+  const [saved] = useState(() => loadChat(branchId, newId)) // the chat from before a refresh
+  const [messages, setMessages] = useState(saved?.messages || [])
   const [text, setText] = useState('')
   const [photo, setPhoto] = useState('')
   const [wordsOpen, setWordsOpen] = useState(false)
   const [questionsOpen, setQuestionsOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(null) // the question that waits for its answer
   const [info, setInfo] = useState(null)
-  const chatState = useRef({})
-  const chatId = useRef('') // the same for all questions of one chat, for the list of questions
+  const chatState = useRef(saved?.state || {})
+  const chatId = useRef(saved?.chatId || '') // the same for all questions of one chat, for the list of questions
   const lastPhoto = useRef('')
   const fileRef = useRef(null)
   const phoneCameraRef = useRef(null)
   const inputRef = useRef(null)
   const listRef = useRef(null)
   const lastRef = useRef(null)
-  const nextId = useRef(1)
+  const nextId = useRef(Math.max(0, ...(saved?.messages || []).map((m) => m.id)) + 1)
 
   const loadInfo = () => api.get('/predict/info').then(({ data }) => setInfo(data)).catch(() => setInfo({ offline: true }))
   useEffect(() => { loadInfo() }, [])
+
+  // Runs after every change, also of a card, so a refresh finds the chat as it is on the screen.
+  // Only opening the page is no change, so the 12 hours do not start again.
+  useEffect(() => { if (messages !== saved?.messages) saveChat({ messages, asking, state: chatState.current, chatId: chatId.current, branchId }) }, [messages, asking, branchId, saved])
 
   // Show the START of the newest message, so a long answer is read from the top
   useEffect(() => {
@@ -60,6 +69,7 @@ export default function AIPrediction() {
     add({ role: 'user', text: show ?? message, image: show === undefined || image === photo ? image : '' })
     setBusy(true)
     if (!chatId.current) chatId.current = newId()
+    setAsking({ message, image, quick, bill, show })
     try {
       if (image) lastPhoto.current = image
       // The assistant asked which crop is in the photo, so the same photo goes along with the answer
@@ -74,6 +84,7 @@ export default function AIPrediction() {
       add({ role: 'assistant', failed: true, text: err.response?.data?.message || 'Internet ya AI service ka masla hai. Thori dair baad dobara koshish karein.', retry: { message, image, quick, bill, show } })
     } finally {
       setBusy(false)
+      setAsking(null)
     }
   }
 
@@ -138,7 +149,7 @@ export default function AIPrediction() {
 
   const closeQuestions = useCallback(() => setQuestionsOpen(false), [])
 
-  const newChat = () => { setMessages([]); chatState.current = {}; chatId.current = ''; lastPhoto.current = '' }
+  const newChat = () => { dropChat(chatId.current); setMessages([]); chatState.current = {}; chatId.current = ''; lastPhoto.current = '' }
 
   return (
     <div className="max-w-3xl mx-auto flex flex-col h-[calc(100dvh-105px)] min-h-[460px]">
@@ -194,6 +205,7 @@ export default function AIPrediction() {
                 <div key={m.id} ref={last ? lastRef : null} className="flex justify-end">
                   <div dir={dir.dir} className={`max-w-[85%] rounded-2xl rounded-br-sm bg-gv-primary text-white px-4 py-2.5 text-sm ${dir.className}`}>
                     {m.image && <img src={m.image} alt="Photo you sent" className="max-h-48 rounded-lg mb-1.5" />}
+                    {m.hadPhoto && <p className="flex items-center gap-1.5 text-white/80"><HiOutlinePhotograph className="w-4 h-4" /> Photo</p>}
                     {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
                   </div>
                 </div>
@@ -203,7 +215,7 @@ export default function AIPrediction() {
               <div key={m.id} ref={last ? lastRef : null} className="space-y-3 sm:max-w-[92%]">
                 <div dir={dir.dir} lang={dir.lang} className={`w-fit max-w-full rounded-2xl rounded-bl-sm border px-4 py-2.5 text-[15px] leading-relaxed ${m.failed ? 'bg-red-50 border-red-200 text-red-800' : 'bg-white border-gv-border text-gv-text'} ${dir.className}`}>
                   <p className="whitespace-pre-wrap break-words">{m.text}</p>
-                  {m.failed && last && (
+                  {m.failed && m.retry && last && (
                     <button type="button" onClick={() => { setMessages((prev) => prev.slice(0, -2)); ask(m.retry) }} className="mt-2 font-bold underline underline-offset-4">Dobara koshish karein</button>
                   )}
                 </div>

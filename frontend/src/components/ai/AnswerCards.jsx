@@ -205,6 +205,7 @@ export function AnswerCard({ card, onBill, onWrong, busy }) {
 export function ConfirmCard({ action, onConfirm, onCancel }) {
   const t = words(action.lang)
   const status = action.status || 'pending'
+  const problem = action.error || (action.unsure && status === 'pending' && t.noAnswer)
   return (
     <Shell lang={action.lang} className={status === 'pending' ? 'ring-2 ring-gv-accent/40' : ''}>
       <div className="flex items-center justify-between gap-2 px-4 py-3 bg-gv-bg/70 border-b border-gv-border">
@@ -224,7 +225,7 @@ export function ConfirmCard({ action, onConfirm, onCancel }) {
         </ul>
       )}
       <Rows rows={action.rows} />
-      {action.error && <p role="alert" className="mx-4 my-2 rounded-lg bg-red-50 text-red-700 px-3 py-2 text-sm font-semibold">{action.error}</p>}
+      {problem && <p role="alert" className="mx-4 my-2 rounded-lg bg-red-50 text-red-700 px-3 py-2 text-sm font-semibold">{problem}</p>}
       {(status === 'pending' || status === 'saving') && (
         <div className="flex gap-2 p-4 pt-3">
           <button type="button" disabled={status === 'saving'} onClick={onConfirm} className="flex-1 py-3 rounded-xl bg-gv-primary text-white text-sm font-bold hover:bg-gv-primary-dark transition disabled:opacity-60">{status === 'saving' ? t.saving : t.confirm}</button>
