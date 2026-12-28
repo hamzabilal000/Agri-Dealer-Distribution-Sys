@@ -318,7 +318,7 @@ exports.createReturn = async (req, res) => {
         await postCash({ type: 'adjustment', description: `Refund for return ${retNum}`, amount: -refund, reference: retNum, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
       }
       return { success: true, message: `Return ${retNum} recorded.`, sale };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
-  } catch (e) { sendError(res, e); }
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };

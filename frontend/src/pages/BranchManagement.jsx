@@ -5,6 +5,7 @@ import Modal from '../components/Modal.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useNavigate } from 'react-router-dom'
 import ConfirmModal from '../components/ConfirmModal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlinePencil, HiOutlineTrash, HiOutlineX, HiOutlineOfficeBuilding, HiOutlineSwitchHorizontal, HiOutlineGlobe, HiOutlineChartBar, HiOutlineCheck, HiOutlineArrowRight, HiOutlineExclamation } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
@@ -24,6 +25,7 @@ export default function BranchManagement() {
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' })
   const [saving, setSaving] = useState(false)
+  const transferId = useFormId()
   const [showTransfer, setShowTransfer] = useState(false)
   const [tfForm, setTfForm] = useState({ sourceBranch: '', destinationBranch: '', notes: '' })
   const [tfItems, setTfItems] = useState([{ inventory: '', quantity: '' }])
@@ -92,9 +94,9 @@ export default function BranchManagement() {
     const valid = tfItems.filter(i => i.inventory && Number(i.quantity) > 0)
     if (!tfForm.sourceBranch || !tfForm.destinationBranch || !valid.length) return toast.error('Fill all fields')
     try {
-      await api.post('/branches/transfers', { ...tfForm, items: valid })
-      toast.success('Transfer initiated!'); setShowTransfer(false); setTfItems([{ inventory: '', quantity: '' }]); fetchAll()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') }
+      const { data } = await api.post('/branches/transfers', { ...tfForm, requestId: transferId.get(), items: valid }, ONE_MINUTE)
+      toast.success(savedText(data, 'Transfer initiated!', data.transfer?.transferNumber)); transferId.renew(); setShowTransfer(false); setTfItems([{ inventory: '', quantity: '' }]); fetchAll()
+    } catch (err) { toast.error(notSavedText(err)) }
   }
   const receiveTransfer = async (id) => { try { await api.put(`/branches/transfers/${id}/receive`); toast.success('Received!') } catch (err) { toast.error(err.response?.data?.message || 'Error') } fetchAll() }
   const cancelTransfer = async (id) => { try { await api.put(`/branches/transfers/${id}/cancel`); toast.success('Cancelled') } catch (err) { toast.error(err.response?.data?.message || 'Error') } fetchAll() }
@@ -122,7 +124,7 @@ export default function BranchManagement() {
         <div><h1 className="text-2xl font-black text-gv-text flex items-center gap-3"><HiOutlineOfficeBuilding className="w-7 h-7 text-gv-accent" />Branch Management</h1><p className="text-sm text-gv-muted">Multi-branch operations & scaling</p></div>
         <div className="flex gap-2">
           <button onClick={() => { setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-4 py-2 bg-gv-primary text-white rounded-xl font-semibold text-sm"><HiOutlinePlus className="w-4 h-4" />New Branch</button>
-          <button onClick={() => setShowTransfer(true)} className="inline-flex items-center gap-2 px-4 py-2 border border-gv-border rounded-xl font-semibold text-sm hover:bg-gv-bg"><HiOutlineSwitchHorizontal className="w-4 h-4" />Transfer Stock</button>
+          <button onClick={() => { transferId.renew(); setShowTransfer(true) }} className="inline-flex items-center gap-2 px-4 py-2 border border-gv-border rounded-xl font-semibold text-sm hover:bg-gv-bg"><HiOutlineSwitchHorizontal className="w-4 h-4" />Transfer Stock</button>
         </div>
       </div>
 

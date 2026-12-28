@@ -3,6 +3,7 @@ import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlinePencil, HiOutlineTrash, HiOutlineX, HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineAdjustments } from 'react-icons/hi'
 
 const emptyForm = { company:'', productName:'', productType:'', packagingSize:'', packagingForm:'', chemicalType:'', activeIngredient:'', targetCrops:'', targetIssues:'', dosePerAcreValue:'', dosePerAcreUnit:'', applicationMethod:'', safetyNotes:'', batchNumber:'', manufactureDate:'', expiryDate:'', purchasePricePerUnit:'', salePricePerUnit:'', quantity:'', unit:'pcs', lowStockThreshold:'10', purchaseMode:'debit', notes:'' }
@@ -25,6 +26,8 @@ export default function Inventory() {
   const [stockQty, setStockQty] = useState('')
   const [stockReason, setStockReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const productId = useFormId()
+  const stockId = useFormId()
 
   const [register, setRegister] = useState(null) // products of the paper register, until they are loaded
   const [askRegister, setAskRegister] = useState(false)
@@ -76,9 +79,9 @@ export default function Inventory() {
         lowStockThreshold: Number(form.lowStockThreshold) || 10,
       }
       if (editing) { await api.put(`/inventory/${editing}`, payload); toast.success('Item updated') }
-      else { await api.post('/inventory', payload); toast.success('Item added') }
+      else { const { data } = await api.post('/inventory', { ...payload, requestId: productId.get() }, ONE_MINUTE); toast.success(savedText(data, 'Item added')); productId.renew() }
       setShowModal(false); setForm(emptyForm); setEditing(null); fetchInventory()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error saving') }
+    } catch (err) { toast.error(editing ? err.response?.data?.message || 'Error saving' : notSavedText(err)) }
     finally { setSaving(false) }
   }
 
@@ -123,14 +126,15 @@ export default function Inventory() {
 
   const handleDelete = async () => { await api.delete(`/inventory/${deleteTarget._id}`, ONE_MINUTE); toast.success('Deleted'); fetchInventory() }
 
+  const openStock = (id, type) => { stockId.renew(); setStockModal({ id, type }) }
+
   const handleStock = async () => {
     if (!stockQty || Number(stockQty) <= 0) return toast.error('Enter valid quantity')
     try {
-      if (stockModal.type === 'in') await api.post(`/inventory/${stockModal.id}/stock-in`, { quantity: Number(stockQty), reason: stockReason })
-      else if (stockModal.type === 'out') await api.post(`/inventory/${stockModal.id}/stock-out`, { quantity: Number(stockQty), reason: stockReason })
-      else await api.post(`/inventory/${stockModal.id}/adjust`, { newQuantity: Number(stockQty), reason: stockReason })
-      toast.success('Stock updated'); setStockModal(null); setStockQty(''); setStockReason(''); fetchInventory()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') }
+      const [path, field] = { in: ['stock-in', 'quantity'], out: ['stock-out', 'quantity'] }[stockModal.type] || ['adjust', 'newQuantity']
+      const { data } = await api.post(`/inventory/${stockModal.id}/${path}`, { requestId: stockId.get(), [field]: Number(stockQty), reason: stockReason }, ONE_MINUTE)
+      toast.success(savedText(data, 'Stock updated')); stockId.renew(); setStockModal(null); setStockQty(''); setStockReason(''); fetchInventory()
+    } catch (err) { toast.error(notSavedText(err)) }
   }
 
   const badge = (item) => {
@@ -145,7 +149,7 @@ export default function Inventory() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-black text-gv-text">Inventory</h1><p className="text-sm text-gv-muted">Manage stock & products</p></div>
-        <button onClick={() => { setForm(emptyForm); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" /> Add Item</button>
+        <button onClick={() => { productId.renew(); setForm(emptyForm); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" /> Add Item</button>
       </div>
 
       {register && !register.loaded && (
@@ -179,9 +183,9 @@ export default function Inventory() {
             <td className="px-2.5 py-2.5 text-gv-muted text-xs align-top">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : '—'}</td>
             <td className="px-2.5 py-2.5 align-top">{badge(item)}</td>
             <td className="px-2 py-2.5 align-top"><div className="flex items-center">
-              <button onClick={() => setStockModal({ id: item._id, type: 'in' })} className="p-1 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Stock IN"><HiOutlineArrowUp className="w-4 h-4" /></button>
-              <button onClick={() => setStockModal({ id: item._id, type: 'out' })} className="p-1 rounded-lg hover:bg-red-50 text-red-500" title="Stock OUT"><HiOutlineArrowDown className="w-4 h-4" /></button>
-              <button onClick={() => setStockModal({ id: item._id, type: 'adjust' })} className="p-1 rounded-lg hover:bg-amber-50 text-amber-600" title="Adjust"><HiOutlineAdjustments className="w-4 h-4" /></button>
+              <button onClick={() => openStock(item._id, 'in')} className="p-1 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Stock IN"><HiOutlineArrowUp className="w-4 h-4" /></button>
+              <button onClick={() => openStock(item._id, 'out')} className="p-1 rounded-lg hover:bg-red-50 text-red-500" title="Stock OUT"><HiOutlineArrowDown className="w-4 h-4" /></button>
+              <button onClick={() => openStock(item._id, 'adjust')} className="p-1 rounded-lg hover:bg-amber-50 text-amber-600" title="Adjust"><HiOutlineAdjustments className="w-4 h-4" /></button>
               <button onClick={() => handleEdit(item)} title="Edit" className="p-1 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlinePencil className="w-4 h-4" /></button>
               <button onClick={() => setDeleteTarget(item)} title="Delete" className="p-1 rounded-lg hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>

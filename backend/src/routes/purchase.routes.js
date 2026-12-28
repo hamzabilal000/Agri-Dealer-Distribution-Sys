@@ -17,6 +17,6 @@ router.get('/', getPurchases);
 router.get('/:id', getPurchase);
 router.post('/', onlyOnce, createPurchase);
 router.post('/:id/pay', onlyOnce, recordPayment);
-router.post('/:id/return', createReturn);
+router.post('/:id/return', onlyOnce, createReturn);
 
 module.exports = router;

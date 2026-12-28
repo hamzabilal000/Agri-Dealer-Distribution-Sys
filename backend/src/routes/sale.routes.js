@@ -9,5 +9,5 @@ router.post('/', onlyOnce, c.createSale);
 router.put('/:id', c.updateSale);
 router.delete('/:id', c.deleteSale);
 router.post('/:id/pay', onlyOnce, c.recordPayment);
-router.post('/:id/return', c.createReturn);
+router.post('/:id/return', onlyOnce, c.createReturn);
 module.exports = router;

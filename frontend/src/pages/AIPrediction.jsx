@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
+import { savedText } from '../utils/useFormId.js'
 import { shrinkPhoto } from '../utils/photo.js'
 import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
 import WordsModal from '../components/ai/WordsModal.jsx'
 import CameraModal from '../components/ai/CameraModal.jsx'
-import { textDir } from '../components/ai/labels.js'
+import { textDir, words } from '../components/ai/labels.js'
 
 const START = [
   { icon: HiOutlineCamera, title: 'Photo khenchein', urdu: 'کیمرے سے تصویر لیں', open: 'camera' },
@@ -45,7 +46,7 @@ export default function AIPrediction() {
   const add = (message) => setMessages((prev) => {
     // A new bill replaces an older one that was never confirmed
     const older = message.actions?.length
-      ? prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.status ? a : { ...a, status: 'replaced' })) } : m))
+      ? prev.map((m) => (m.actions ? { ...m, actions: m.actions.map((a) => (a.status || a.unsure ? a : { ...a, status: 'replaced' })) } : m))
       : prev
     return [...older, { id: nextId.current++, ...message }]
   })
@@ -108,11 +109,14 @@ export default function AIPrediction() {
   const confirm = async (action) => {
     setAction(action.id, { status: 'saving', error: '' })
     try {
-      const { data } = await api({ method: action.method, url: action.endpoint, data: action.payload })
-      setAction(action.id, { status: 'saved', result: data.sale?.invoiceNumber || data.message })
+      const { data } = await api({ method: action.method, url: action.endpoint, data: { ...action.payload, requestId: action.id }, ...ONE_MINUTE })
+      const number = data.sale?.invoiceNumber
+      setAction(action.id, { status: 'saved', result: savedText(data, number || data.message, number) })
       closeBill(action)
     } catch (err) {
-      setAction(action.id, { status: undefined, error: err.response?.data?.message || 'Save nahi hua. Dobara koshish karein.' })
+      // Without an answer nobody knows if it was saved. The same id makes a second Confirm safe.
+      const answer = err.response?.data?.message
+      setAction(action.id, { status: undefined, unsure: !answer, error: answer || words(action.lang).noAnswer })
     }
   }
 

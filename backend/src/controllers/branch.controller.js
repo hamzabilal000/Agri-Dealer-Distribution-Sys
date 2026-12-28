@@ -14,6 +14,7 @@ const { moveStockAll, moveStock } = require('../services/stock.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { nextNumber } = require('../utils/numbering');
 const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 // ── BRANCH CRUD ──
 // Only these can be sent. isMain and isActive are never changed by a direct request.
@@ -126,16 +127,16 @@ exports.createTransfer = async (req, res) => {
     await check(); // a refused transfer does not use up a number
     const transferNumber = await nextNumber({ model: 'StockTransfer', field: 'transferNumber', prefix: 'TRF' });
 
-    const transfer = await saveAll(async () => {
+    const answer = await saveAll(async () => {
       const { srcBranch, dstBranch, transferItems } = await check();
       await moveStockAll(transferItems.map((it) => ({ inventoryId: it.inventory, change: -it.quantity, reason: `Transfer to ${dstBranch.name}`, branchId: srcBranch._id, user: req.user?.username, alert: true })));
       const saved = await StockTransfer.create({ transferNumber, sourceBranch, sourceBranchName: srcBranch.name, destinationBranch, destinationBranchName: dstBranch.name, items: transferItems, notes: notes || '', initiatedBy: req.user?._id, status: 'in_transit' });
       await Notification.create({ type: 'transfer', category: 'system', title: 'Stock Transfer Initiated', message: `${transferNumber}: ${transferItems.length} items from ${srcBranch.name} to ${dstBranch.name}`, reference: saved._id, referenceModel: 'StockTransfer', priority: 'medium', branchId: dstBranch._id });
-      return saved;
-    });
+      return { success: true, message: 'Transfer initiated.', transfer: saved };
+    }, { once: req.form, status: 201 });
 
-    res.status(201).json({ success: true, message: 'Transfer initiated.', transfer });
-  } catch (e) { sendError(res, e); }
+    res.status(201).json(answer);
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
 
 // The same product in the other branch, or a new row there when it has never stocked it

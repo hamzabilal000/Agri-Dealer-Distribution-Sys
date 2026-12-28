@@ -482,31 +482,45 @@ test('the same form never saves twice, one after another or at the same moment',
     'bill to pay payment': { make: async (id) => [`/payables/${(await purchase(id)).payable}/pay`, { paidAmount: 700 }] },
     'customer payment': { make: async (id) => { await creditSale(id, customer); return ['/accounts/collect-payment', { customerId: customer, amount: 300 }]; } },
   };
-  for (const [name, { make, status = 200 }] of Object.entries(forms)) {
+  Object.assign(forms, {
+    'sale return': { make: async (id) => [`/sales/${(await sell(line(id), { customer })).sale._id}/return`, { items: line(id, 2) }], count: [0, 0, 0, 1] },
+    'purchase return': { make: async (id) => [`/purchases/${(await buy(id, 'cash')).purchase._id}/return`, { items: line(id, 2) }], count: [0, 0, 0, 1] },
+    'stock in': { make: (id) => [`/inventory/${id}/stock-in`, { quantity: 3 }], count: [0, 0, 0, 0, 1] },
+    'stock out': { make: (id) => [`/inventory/${id}/stock-out`, { quantity: 10 }], count: [0, 0, 0, 0, 1] }, // takes all the stock
+    'stock adjust': { make: (id) => [`/inventory/${id}/adjust`, { newQuantity: 7 }], count: [0, 0, 0, 0, 1] },
+    transfer: { make: (id) => ['/branches/transfers', { sourceBranch: branchA, destinationBranch: branchB, items: line(id, 10) }], status: 201, count: [0, 0, 0, 0, 1, 1] },
+    'new product': { make: () => ['/inventory', { company, productName: 'Form product', quantity: 5, purchasePricePerUnit: 10, salePricePerUnit: 20, unit: 'bottles', purchaseMode: 'credit' }], status: 201, count: [0, 0, 1, 0, 1, 0, 1] },
+    'new customer': { make: () => ['/customers', { name: 'Form customer' }], status: 201, count: [0, 0, 0, 0, 0, 0, 0, 1] },
+    price: { method: 'PUT', make: (id) => [`/inventory/${id}`, { salePricePerUnit: 1750 }], count: [0, 0, 0, 0] },
+  });
+  for (const [name, { make, status = 200, method = 'POST', count: want }] of Object.entries(forms)) {
     await t.test(name, async () => {
       // One after another. The second time also changes the amount, as an owner could do before pressing Save again.
       let [url, body] = await make(await addItem(`Form ${name}`, 10));
       const requestId = randomUUID();
-      const first = await call('POST', url, { ...body, requestId });
+      const first = await call(method, url, { ...body, requestId });
       assert.equal(first.status, status, first.message);
       assert.equal(first.alreadySaved, undefined);
       const after = await everything();
-      const second = await call('POST', url, { ...body, notes: 'changed', requestId });
+      const second = await call(method, url, { ...body, notes: 'changed', requestId });
       assert.deepEqual(second, { ...first, alreadySaved: true });
       assert.deepEqual(await everything(), after);
 
       // Five at the same moment
       [url, body] = await make(await addItem(`Form ${name} together`, 10));
-      const count = async () => [await rows('sales'), await rows('purchases'), await rows('payables'), (await mongoose.connection.db.collection('cashbook').find().toArray()).flatMap((b) => b.entries).length];
+      const count = async () => [await rows('sales'), await rows('purchases'), await rows('payables'), (await mongoose.connection.db.collection('cashbook').find().toArray()).flatMap((b) => b.entries).length,
+        await rows('stocklogs'), await rows('stock_transfers'), await rows('inventories'), await rows('customers')];
       const before = await count();
       const together = { ...body, requestId: randomUUID() };
-      const answers = await Promise.all([1, 2, 3, 4, 5].map(() => call('POST', url, together)));
+      const answers = await Promise.all([1, 2, 3, 4, 5].map(() => call(method, url, together)));
       const good = answers.filter((a) => a.status === status);
       assert.equal(good.filter((a) => !a.alreadySaved).length, 1, JSON.stringify(answers.map((a) => [a.status, a.message])));
       if (await hasTransactions()) assert.equal(good.length, 5);
       else assert.ok(answers.every((a) => a.status === status || a.status === 409));
-      const [sales, purchases, payables, entries] = (await count()).map((n, i) => n - before[i]);
-      assert.deepEqual([sales, purchases, payables, entries], [name === 'sale' ? 1 : 0, name === 'purchase' ? 1 : 0, 0, 1]);
+      const added = (await count()).map((n, i) => n - before[i]);
+      const expected = want || [name === 'sale' ? 1 : 0, name === 'purchase' ? 1 : 0, 0, 1];
+      // The older forms move stock too, so there only the bills and the cash are compared
+      assert.deepEqual(want ? added : added.slice(0, 4), want ? [...expected, 0, 0, 0, 0].slice(0, 8).map((n, i) => (name.endsWith('return') && i === 4 ? 1 : n)) : expected);
     });
   }
 });

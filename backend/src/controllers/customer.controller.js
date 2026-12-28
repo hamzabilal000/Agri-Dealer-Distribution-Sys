@@ -2,6 +2,8 @@ const Customer = require('../models/Customer');
 const { refreshCustomer } = require('../services/customer.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
+const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 exports.getCustomers = async (req, res) => {
   try {
@@ -37,9 +39,9 @@ exports.createCustomer = async (req, res) => {
   try {
     if (req.branchId) req.body.branchId = req.branchId;
     const { outstandingBalance, totalPurchases, ...fields } = req.body; // worked out from bills only
-    const c = await Customer.create(fields);
-    res.status(201).json({ success: true, message: 'Customer added.', customer: c });
-  } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+    const answer = await saveAll(async () => ({ success: true, message: 'Customer added.', customer: await Customer.create(fields) }), { once: req.form, status: 201 });
+    res.status(201).json(answer);
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
 
 exports.updateCustomer = async (req, res) => {

@@ -257,10 +257,10 @@ exports.createReturn = async (req, res) => {
       }
       await purchase.save();
       return { success: true, message: `Return ${returnNumber} recorded.`, purchase };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
   } catch (error) {
-    sendError(res, error);
+    await sendErrorOnce(req, res, error);
   }
 };
 

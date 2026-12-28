@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const { protect } = require('../middleware/auth.middleware');
+const { onlyOnce } = require('../middleware/once.middleware');
 const c = require('../controllers/branch.controller');
 router.use(protect);
 
@@ -13,7 +14,7 @@ router.delete('/:id/hard', c.hardDeleteBranch);
 
 // Stock Transfers
 router.get('/transfers', c.getTransfers);
-router.post('/transfers', c.createTransfer);
+router.post('/transfers', onlyOnce, c.createTransfer);
 router.put('/transfers/:id/receive', c.receiveTransfer);
 router.put('/transfers/:id/cancel', c.cancelTransfer);
 

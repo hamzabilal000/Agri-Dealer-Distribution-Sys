@@ -228,7 +228,8 @@ export function ConfirmCard({ action, onConfirm, onCancel }) {
       {(status === 'pending' || status === 'saving') && (
         <div className="flex gap-2 p-4 pt-3">
           <button type="button" disabled={status === 'saving'} onClick={onConfirm} className="flex-1 py-3 rounded-xl bg-gv-primary text-white text-sm font-bold hover:bg-gv-primary-dark transition disabled:opacity-60">{status === 'saving' ? t.saving : t.confirm}</button>
-          <button type="button" disabled={status === 'saving'} onClick={onCancel} className="px-5 py-3 rounded-xl border border-gv-border text-sm font-bold text-gv-text hover:bg-gv-bg transition">{t.cancel}</button>
+          {/* When no answer came, it may be saved already. "Cancelled. Nothing was saved." could then be untrue. */}
+          {!action.unsure && <button type="button" disabled={status === 'saving'} onClick={onCancel} className="px-5 py-3 rounded-xl border border-gv-border text-sm font-bold text-gv-text hover:bg-gv-bg transition">{t.cancel}</button>}
         </div>
       )}
       {status === 'saved' && action.result && <p className="px-4 pb-3 text-sm font-semibold text-emerald-700"><bdi>{action.result}</bdi></p>}
