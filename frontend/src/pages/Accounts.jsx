@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import { HiOutlineBookOpen, HiOutlineCash, HiOutlineUsers, HiOutlineOfficeBuilding } from 'react-icons/hi'
 
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -21,6 +22,7 @@ export default function Accounts() {
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
   const [payMode, setPayMode] = useState('cash')
+  const paymentId = useFormId()
 
   useEffect(() => {
     api.get('/customers/names').then(r => setCustomers(r.data.customers)).catch(() => {})
@@ -49,10 +51,10 @@ export default function Accounts() {
   const handleCollect = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')
     try {
-      await api.post('/accounts/collect-payment', { customerId: payModal._id, amount: Number(payAmt), mode: payMode })
-      toast.success('Payment collected!'); setPayModal(null); setPayAmt('')
+      const { data } = await api.post('/accounts/collect-payment', { requestId: paymentId.get(), customerId: payModal._id, amount: Number(payAmt), mode: payMode }, ONE_MINUTE)
+      toast.success(savedText(data, 'Payment collected!')); paymentId.renew(); setPayModal(null); setPayAmt('')
       api.get('/accounts/receivables').then(r => setReceivables(r.data))
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') }
+    } catch (err) { toast.error(notSavedText(err)) }
   }
 
   const tabs = [
@@ -102,7 +104,7 @@ export default function Accounts() {
           <tbody className="divide-y divide-gv-border">{receivables.customers?.map(c => <tr key={c._id} className="hover:bg-gv-bg/30">
             <td className="px-4 py-3 font-bold text-gv-text"><div className="flex items-center gap-2">{c.name}{c.isWalkin && <span style={{ fontSize: '9px', fontWeight: '700', padding: '1px 6px', borderRadius: '4px', background: '#fef3c7', color: '#b45309' }}>WALK-IN</span>}</div></td><td className="px-4 py-3 text-gv-muted">{c.phone || '—'}</td>
             <td className="px-4 py-3"><span style={{ fontWeight: '800', color: '#dc2626', background: '#fef2f2', padding: '3px 10px', borderRadius: '8px', fontSize: '13px' }}>{fmt(c.outstandingBalance)}</span></td>
-            <td className="px-4 py-3"><div className="flex gap-1">{!c.isWalkin && <><button onClick={() => openCustomerLedger(c._id)} className="px-3 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-semibold hover:bg-blue-100">📒 Ledger</button><button onClick={() => { setPayModal(c); setPayAmt('') }} className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">💰 Collect</button></>}{c.isWalkin && <span className="text-xs text-gv-muted italic">Credit sale — no linked customer</span>}</div></td>
+            <td className="px-4 py-3"><div className="flex gap-1">{!c.isWalkin && <><button onClick={() => openCustomerLedger(c._id)} className="px-3 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-semibold hover:bg-blue-100">📒 Ledger</button><button onClick={() => { paymentId.renew(); setPayModal(c); setPayAmt('') }} className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">💰 Collect</button></>}{c.isWalkin && <span className="text-xs text-gv-muted italic">Credit sale — no linked customer</span>}</div></td>
           </tr>)}</tbody></table></div>
         )}
       </div>}

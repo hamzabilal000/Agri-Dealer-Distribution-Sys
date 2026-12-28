@@ -11,6 +11,7 @@ const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
 const { dayRange } = require('../utils/dates');
 const { currentTransaction, saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 const MODES = ['cash', 'credit', 'partial', 'bank_transfer'];
 const round = (n) => Math.round(n * 100) / 100;
@@ -123,10 +124,10 @@ exports.createSale = async (req, res) => {
       }
       await postCash({ type: 'sale', description: `Sale ${invoiceNumber} - ${custName}`, amount: cashIn(sale.payments), reference: invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
       return { success: true, message: 'Sale created.', sale };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form, status: 201 });
 
     res.status(201).json(answer);
-  } catch (e) { sendError(res, e); }
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
 
 // ── GET SALES ──
@@ -177,9 +178,9 @@ exports.recordPayment = async (req, res) => {
         await postCash({ type: 'collection', description: `Payment for ${sale.invoiceNumber}`, amount: pay, reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
       }
       return { success: true, message: 'Payment recorded.', sale };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
-  } catch (e) { sendError(res, e); }
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
 
 // ── UPDATE SALE ──

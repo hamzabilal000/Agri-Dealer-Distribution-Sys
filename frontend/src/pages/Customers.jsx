@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import ConfirmModal from '../components/ConfirmModal.jsx'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlinePencil, HiOutlineTrash, HiOutlineX, HiOutlineUsers, HiOutlineCash } from 'react-icons/hi'
 
@@ -19,6 +20,7 @@ export default function Customers() {
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
   const [payMode, setPayMode] = useState('cash')
+  const paymentId = useFormId()
   const [deleteTarget, setDeleteTarget] = useState(null)
 
   const fetch = useCallback(async () => {
@@ -43,9 +45,9 @@ export default function Customers() {
   const handleCollect = async () => {
     if (!payAmt || Number(payAmt) <= 0) return toast.error('Enter amount')
     try {
-      await api.post('/accounts/collect-payment', { customerId: payModal._id, amount: Number(payAmt), mode: payMode })
-      toast.success('Payment collected'); setPayModal(null); setPayAmt(''); fetch()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') }
+      const { data } = await api.post('/accounts/collect-payment', { requestId: paymentId.get(), customerId: payModal._id, amount: Number(payAmt), mode: payMode }, ONE_MINUTE)
+      toast.success(savedText(data, 'Payment collected')); paymentId.renew(); setPayModal(null); setPayAmt(''); fetch()
+    } catch (err) { toast.error(notSavedText(err)) }
   }
 
   const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -75,7 +77,7 @@ export default function Customers() {
             <div className="flex items-center justify-between mt-3 pt-3 border-t border-gv-border">
               <div><p className="text-[10px] font-bold text-gv-muted uppercase">Outstanding</p><p className={`text-lg font-black ${c.outstandingBalance > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{fmt(c.outstandingBalance)}</p></div>
               <div className="flex items-center gap-1">
-                {c.outstandingBalance > 0 && <button onClick={() => { setPayModal(c); setPayAmt('') }} className="p-2 rounded-lg hover:bg-emerald-50 text-emerald-600 transition-colors" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
+                {c.outstandingBalance > 0 && <button onClick={() => { paymentId.renew(); setPayModal(c); setPayAmt('') }} className="p-2 rounded-lg hover:bg-emerald-50 text-emerald-600 transition-colors" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
                 <button onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
                 <button onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
               </div>

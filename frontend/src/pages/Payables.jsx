@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import ConfirmModal from '../components/ConfirmModal.jsx'
 import { HiOutlineCreditCard, HiOutlineCheck, HiOutlinePencil, HiOutlineTrash, HiOutlineX } from 'react-icons/hi'
 
@@ -16,6 +17,7 @@ export default function Payables() {
   const [editModal, setEditModal] = useState(null)
   const [editAmount, setEditAmount] = useState('')
   const [mounted, setMounted] = useState(false)
+  const paymentId = useFormId()
   const [deleteTarget, setDeleteTarget] = useState(null)
 
   const fetchPayables = () => {
@@ -37,10 +39,10 @@ export default function Payables() {
       return toast.error(`Maximum payable amount is ₨${maxPayable.toLocaleString()}`)
     }
     try {
-      await api.post(`/payables/${payable._id}/pay`, { paidAmount: Number(payAmount), mode: payMode })
-      toast.success(`₨${Number(payAmount).toLocaleString()} payment recorded!`)
+      const { data } = await api.post(`/payables/${payable._id}/pay`, { requestId: paymentId.get(), paidAmount: Number(payAmount), mode: payMode }, ONE_MINUTE)
+      toast.success(savedText(data, `₨${Number(payAmount).toLocaleString()} payment recorded!`)); paymentId.renew()
       setPayModal(null); setPayAmount(''); fetchPayables()
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed to record payment') }
+    } catch (err) { toast.error(notSavedText(err)) }
   }
 
   const handleEdit = async () => {
@@ -163,7 +165,7 @@ export default function Payables() {
                     <td style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         {p.status !== 'paid' && (
-                          <button onClick={() => { setPayModal(p); setPayAmount('') }} style={{
+                          <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmount('') }} style={{
                             padding: '6px 12px', borderRadius: '8px', border: 'none',
                             background: '#dcfce7', color: '#059669', fontSize: '11px',
                             fontWeight: '700', cursor: 'pointer', transition: 'all 0.2s',

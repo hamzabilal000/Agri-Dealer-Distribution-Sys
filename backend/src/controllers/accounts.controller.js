@@ -11,6 +11,7 @@ const { refreshCustomer } = require('../services/customer.service');
 const { businessDate } = require('../utils/dates');
 const { httpError, sendError } = require('../utils/httpError');
 const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 // ── CUSTOMER LEDGER ──
 exports.getCustomerLedger = async (req, res) => {
@@ -224,7 +225,7 @@ exports.recordCustomerPayment = async (req, res) => {
       }
       await Notification.create({ type: 'payment_received', category: 'payment_alert', title: 'Payment Received', message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, reference: cust._id, referenceModel: 'Customer', branchId: req.branchId || null });
       return { success: true, message: `₨${pay.toLocaleString()} received from ${cust.name}. Remaining: ₨${cust.outstandingBalance.toLocaleString()}`, customer: cust };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
-  } catch (e) { sendError(res, e); }
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };

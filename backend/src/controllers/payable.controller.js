@@ -4,6 +4,7 @@ const Company = require('../models/Company');
 const { postCash } = require('../services/cashbook.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 exports.getPayables = async (req, res) => {
   try {
@@ -110,9 +111,9 @@ exports.markPaid = async (req, res) => {
         await postCash({ type: 'payment', description: `Payment to ${payable.companyName}`, amount: -pay, reference: purchase?.purchaseNumber || '', referenceModel: 'Payable', referenceId: payable._id, branchId: req.branchId });
       }
       return { success: true, message: 'Payment recorded.', payable };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.status(200).json(answer);
   } catch (error) {
-    sendError(res, error);
+    await sendErrorOnce(req, res, error);
   }
 };

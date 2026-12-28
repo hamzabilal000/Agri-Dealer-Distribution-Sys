@@ -8,6 +8,7 @@ const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
 const { nextNumber } = require('../utils/numbering');
 const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -107,11 +108,11 @@ exports.createPurchase = async (req, res) => {
         await postCash({ type: 'purchase', description: `Purchase ${purchase.purchaseNumber} - ${companyDoc.name}`, amount: -netTotal, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
       }
       return { success: true, message: 'Purchase created successfully.', purchase };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form, status: 201 });
 
     res.status(201).json(answer);
   } catch (error) {
-    sendError(res, error);
+    await sendErrorOnce(req, res, error);
   }
 };
 
@@ -189,10 +190,10 @@ exports.recordPayment = async (req, res) => {
         await postCash({ type: 'payment', description: `Payment to ${purchase.companyName} for ${purchase.purchaseNumber}`, amount: -payAmt, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
       }
       return { success: true, message: 'Payment recorded.', purchase };
-    }, { cash: req.branchId || null });
+    }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
   } catch (error) {
-    sendError(res, error);
+    await sendErrorOnce(req, res, error);
   }
 };
 

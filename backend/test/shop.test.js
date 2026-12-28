@@ -6,6 +6,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const jwt = require('jsonwebtoken');
+const { randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
 
 const DB = process.env.TEST_MONGODB_URI || `mongodb://127.0.0.1:27017/gv_test_${Date.now()}`;
@@ -370,9 +371,12 @@ async function everything(skip = []) {
   }
   return out;
 }
-const block = (name, blocked) => mongoose.connection.db.command({ collMod: name, validator: blocked ? { blocked: true } : {} });
+// The database refuses every write there. For savedrequests only the answer is refused, which is the very last step.
+const block = (name, blocked) => mongoose.connection.db.command({
+  collMod: name, validator: !blocked ? {} : name === 'savedrequests' ? { answer: null } : { blocked: true },
+});
 
-const COLLECTIONS = ['inventories', 'stocklogs', 'sales', 'customers', 'notifications', 'purchases', 'payables', 'cashbook', 'stock_transfers', 'deletedrecords'];
+const COLLECTIONS = ['inventories', 'stocklogs', 'sales', 'customers', 'notifications', 'purchases', 'payables', 'cashbook', 'stock_transfers', 'deletedrecords', 'savedrequests'];
 const line = (inventory, quantity = 4) => [{ inventory, quantity }];
 const buy = (inventory, paymentMode) => call('POST', '/purchases', { company, paymentMode, items: [{ inventory, quantity: 5, purchasePrice: 1000 }] });
 const creditSale = async (id, customer) => (await sell(line(id), { customer, paymentMode: 'credit' })).sale._id;
@@ -411,7 +415,8 @@ test('when any step of an action fails, nothing at all is changed', async (t) =>
       const failedAt = [];
       for (const collection of COLLECTIONS) {
         const id = await addItem(`Step ${name} ${collection}`, 50);
-        const [method, url, body] = await make(id, await addCustomer(`Step ${name} ${collection}`));
+        const [method, url, fields] = await make(id, await addCustomer(`Step ${name} ${collection}`));
+        const body = { ...fields, requestId: randomUUID() }; // as the forms do; the other actions ignore it
         const before = await everything();
         await block(collection, true);
         const result = await call(method, url, body);
@@ -464,4 +469,58 @@ test('a server killed in the middle of a sale leaves nothing behind', async (t) 
   assert.deepEqual(await everything(['notifications']), before);
   assert.equal((await sell(line(id))).status, 201);
   assert.equal(await stock(id), 22);
+});
+
+test('the same form never saves twice, one after another or at the same moment', async (t) => {
+  const customer = await addCustomer('Same form customer');
+  const purchase = async (id) => (await buy(id, 'credit')).purchase;
+  const forms = {
+    sale: { make: (id) => ['/sales', { items: line(id, 10), customer, paymentMode: 'partial', paidAmount: 1000 }], status: 201 }, // takes all the stock
+    purchase: { make: (id) => ['/purchases', { company, paymentMode: 'cash', items: [{ inventory: id, quantity: 5, purchasePrice: 1000 }] }], status: 201 },
+    'sale payment': { make: async (id) => [`/sales/${await creditSale(id, customer)}/pay`, { amount: 500 }] },
+    'purchase payment': { make: async (id) => [`/purchases/${(await purchase(id))._id}/pay`, { amount: 5000 }] }, // pays all of it
+    'bill to pay payment': { make: async (id) => [`/payables/${(await purchase(id)).payable}/pay`, { paidAmount: 700 }] },
+    'customer payment': { make: async (id) => { await creditSale(id, customer); return ['/accounts/collect-payment', { customerId: customer, amount: 300 }]; } },
+  };
+  for (const [name, { make, status = 200 }] of Object.entries(forms)) {
+    await t.test(name, async () => {
+      // One after another. The second time also changes the amount, as an owner could do before pressing Save again.
+      let [url, body] = await make(await addItem(`Form ${name}`, 10));
+      const requestId = randomUUID();
+      const first = await call('POST', url, { ...body, requestId });
+      assert.equal(first.status, status, first.message);
+      assert.equal(first.alreadySaved, undefined);
+      const after = await everything();
+      const second = await call('POST', url, { ...body, notes: 'changed', requestId });
+      assert.deepEqual(second, { ...first, alreadySaved: true });
+      assert.deepEqual(await everything(), after);
+
+      // Five at the same moment
+      [url, body] = await make(await addItem(`Form ${name} together`, 10));
+      const count = async () => [await rows('sales'), await rows('purchases'), await rows('payables'), (await mongoose.connection.db.collection('cashbook').find().toArray()).flatMap((b) => b.entries).length];
+      const before = await count();
+      const together = { ...body, requestId: randomUUID() };
+      const answers = await Promise.all([1, 2, 3, 4, 5].map(() => call('POST', url, together)));
+      const good = answers.filter((a) => a.status === status);
+      assert.equal(good.filter((a) => !a.alreadySaved).length, 1, JSON.stringify(answers.map((a) => [a.status, a.message])));
+      if (await hasTransactions()) assert.equal(good.length, 5);
+      else assert.ok(answers.every((a) => a.status === status || a.status === 409));
+      const [sales, purchases, payables, entries] = (await count()).map((n, i) => n - before[i]);
+      assert.deepEqual([sales, purchases, payables, entries], [name === 'sale' ? 1 : 0, name === 'purchase' ? 1 : 0, 0, 1]);
+    });
+  }
+});
+
+test('a refused form can be sent again with the same id, and a wrong id is refused', async () => {
+  const id = await addItem('Refused form', 5);
+  const requestId = randomUUID();
+  assert.equal((await sell(line(id, 9), { requestId })).status, 400);
+  assert.equal((await sell(line(id, 2), { requestId })).status, 201);
+  assert.equal(await stock(id), 3);
+  assert.equal((await call('POST', '/accounts/collect-payment', { requestId })).status, 409, 'an id that another form used');
+  for (const bad of ['short', 5, { $ne: '' }, null, 'x'.repeat(65)]) assert.equal((await sell(line(id, 1), { requestId: bad })).status, 400);
+  assert.equal(await stock(id), 3);
+  assert.equal((await sell(line(id, 1))).status, 201);
+  assert.equal((await sell(line(id, 1))).status, 201, 'without an id every request is a new bill');
+  assert.equal(await stock(id), 1);
 });

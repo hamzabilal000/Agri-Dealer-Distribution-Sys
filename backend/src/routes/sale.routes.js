@@ -1,12 +1,13 @@
 const router = require('express').Router();
 const { protect } = require('../middleware/auth.middleware');
+const { onlyOnce } = require('../middleware/once.middleware');
 const c = require('../controllers/sale.controller');
 router.use(protect);
 router.get('/', c.getSales);
 router.get('/:id', c.getSale);
-router.post('/', c.createSale);
+router.post('/', onlyOnce, c.createSale);
 router.put('/:id', c.updateSale);
 router.delete('/:id', c.deleteSale);
-router.post('/:id/pay', c.recordPayment);
+router.post('/:id/pay', onlyOnce, c.recordPayment);
 router.post('/:id/return', c.createReturn);
 module.exports = router;

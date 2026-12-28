@@ -1,6 +1,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const mongoose = require('mongoose');
 const { httpError } = require('./httpError');
+const { forget, isSameForm, saveOnce, waitForFirst } = require('./savedRequest');
 
 // Mongoose passes the session to every query inside connection.transaction() by itself
 mongoose.set('transactionAsyncLocalStorage', true);
@@ -32,13 +33,34 @@ const isTemporary = (error) => Boolean(error.hasErrorLabel?.('TransientTransacti
  *
  * cash: the branch whose cash book may change. Its day is opened first, because opening it can meet
  *       a duplicate key error, and that would cancel the transaction.
+ * once: from the onlyOnce middleware. The same form a second time changes nothing and gets the first answer.
+ * status: the status of the answer, kept for that second time.
  */
-async function saveAll(work, { cash } = {}) {
-  if (!supported) return work(); // same as before transactions, with the manual undo in the services
+async function saveAll(work, { cash, once, status = 200 } = {}) {
+  const save = once ? () => saveOnce(once, status, work) : work;
+  try {
+    return await (supported ? inTransaction(save, cash) : withoutTransaction(save, once));
+  } catch (error) {
+    if (once && isSameForm(error, once)) return waitForFirst(once);
+    throw error;
+  }
+}
+
+// A normal local MongoDB: same as before transactions, with the manual undo in the services
+async function withoutTransaction(save, once) {
+  try {
+    return await save();
+  } catch (error) {
+    if (once && !isSameForm(error, once)) await forget(once); // nothing was saved, so the same form may try again
+    throw error;
+  }
+}
+
+async function inTransaction(save, cash) {
   const { openCashDay } = require('../services/cashbook.service');
   const store = { cashDay: cash === undefined ? null : await openCashDay(cash) };
   try {
-    return await running.run(store, () => mongoose.connection.transaction(work, {
+    return await running.run(store, () => mongoose.connection.transaction(save, {
       readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary',
     }));
   } catch (error) {
