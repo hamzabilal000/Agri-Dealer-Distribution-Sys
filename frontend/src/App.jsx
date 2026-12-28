@@ -1,31 +1,36 @@
-import { useState, useEffect } from 'react'
+import { Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './context/AuthContext.jsx'
 import Login from './pages/Login.jsx'
-import BranchSelector from './pages/BranchSelector.jsx'
-import BranchSetup from './pages/BranchSetup.jsx'
-import Dashboard from './pages/Dashboard.jsx'
-import Companies from './pages/Companies.jsx'
-import Inventory from './pages/Inventory.jsx'
-import AIPrediction from './pages/AIPrediction.jsx'
-import Alerts from './pages/Alerts.jsx'
-import StockLogs from './pages/StockLogs.jsx'
-import Payables from './pages/Payables.jsx'
-import Settings from './pages/Settings.jsx'
-import Customers from './pages/Customers.jsx'
-import Sales from './pages/Sales.jsx'
-import Purchases from './pages/Purchases.jsx'
-import Accounts from './pages/Accounts.jsx'
-import Reports from './pages/Reports.jsx'
-import BranchManagement from './pages/BranchManagement.jsx'
 import Layout from './components/Layout.jsx'
+import { lazyPage } from './utils/lazyPage.js'
 
-function SplashScreen() {
+const BranchSelector = lazyPage(() => import('./pages/BranchSelector.jsx'))
+const BranchSetup = lazyPage(() => import('./pages/BranchSetup.jsx'))
+const Dashboard = lazyPage(() => import('./pages/Dashboard.jsx'))
+const Companies = lazyPage(() => import('./pages/Companies.jsx'))
+const Inventory = lazyPage(() => import('./pages/Inventory.jsx'))
+const AIPrediction = lazyPage(() => import('./pages/AIPrediction.jsx'))
+const Alerts = lazyPage(() => import('./pages/Alerts.jsx'))
+const StockLogs = lazyPage(() => import('./pages/StockLogs.jsx'))
+const Payables = lazyPage(() => import('./pages/Payables.jsx'))
+const Settings = lazyPage(() => import('./pages/Settings.jsx'))
+const Customers = lazyPage(() => import('./pages/Customers.jsx'))
+const Sales = lazyPage(() => import('./pages/Sales.jsx'))
+const Purchases = lazyPage(() => import('./pages/Purchases.jsx'))
+const Accounts = lazyPage(() => import('./pages/Accounts.jsx'))
+const Reports = lazyPage(() => import('./pages/Reports.jsx'))
+const BranchManagement = lazyPage(() => import('./pages/BranchManagement.jsx'))
+
+const DARK_GREEN = 'linear-gradient(135deg, #0a1f14 0%, #164228 40%, #1a5035 70%, #0e2d1b 100%)'
+
+// Shown while the saved login is being checked, and when the check could not finish
+function SplashScreen({ slow, failed, onRetry }) {
   return (
     <div style={{
       minHeight: '100vh', display: 'flex', flexDirection: 'column',
       alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #0a1f14 0%, #164228 40%, #1a5035 70%, #0e2d1b 100%)',
+      background: DARK_GREEN,
     }}>
       <div style={{ animation: 'splashFadeIn 1.2s ease forwards' }}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="120" height="120" style={{ filter: 'drop-shadow(0 8px 24px rgba(0,0,0,0.3))' }}>
@@ -86,12 +91,26 @@ function SplashScreen() {
       }}>
         Vehari Zarai Corporation
       </p>
-      <div style={{
-        marginTop: '36px', width: '36px', height: '36px',
-        border: '3px solid rgba(255,255,255,0.08)', borderTop: '3px solid #22a76b',
-        borderRadius: '50%', animation: 'splashSpinIn 0.6s ease 2.2s forwards, splashSpin 1s linear 2.2s infinite',
-        opacity: 0,
-      }} />
+      {!failed && (
+        <div style={{
+          marginTop: '36px', width: '36px', height: '36px',
+          border: '3px solid rgba(255,255,255,0.08)', borderTop: '3px solid #22a76b',
+          borderRadius: '50%', animation: 'splashSpinIn 0.6s ease 2.2s forwards, splashSpin 1s linear 2.2s infinite',
+          opacity: 0,
+        }} />
+      )}
+      {slow && <p role="status" style={{ marginTop: '20px', padding: '0 24px', textAlign: 'center', fontSize: '15px', color: 'rgba(255,255,255,0.85)' }}>Server is starting, please wait</p>}
+      {failed && (
+        <div role="alert" style={{ marginTop: '32px', padding: '0 24px', textAlign: 'center' }}>
+          <p style={{ fontSize: '15px', color: 'rgba(255,255,255,0.85)' }}>No internet or server is not answering</p>
+          <button onClick={onRetry} style={{
+            marginTop: '16px', padding: '12px 28px', borderRadius: '12px', border: 'none', cursor: 'pointer',
+            background: '#22a76b', color: 'white', fontWeight: '700', fontSize: '15px',
+          }}>
+            Try again
+          </button>
+        </div>
+      )}
       <style>{`
         @keyframes splashFadeIn { from { opacity: 0; transform: scale(0.85) translateY(20px); } to { opacity: 1; transform: scale(1) translateY(0); } }
         @keyframes splashTextIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
@@ -104,30 +123,29 @@ function SplashScreen() {
 }
 
 function ProtectedRoute({ children }) {
-  const { user, loading } = useAuth()
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-gv-bg">
-      <div className="animate-spin rounded-full h-10 w-10 border-4 border-gv-primary border-t-transparent" />
-    </div>
-  )
+  const { user } = useAuth()
   return user ? children : <Navigate to="/login" replace />
 }
 
+// The branch pages have no side menu, so their loading screen fills the window
+function FullPage({ children }) {
+  return (
+    <ProtectedRoute>
+      <Suspense fallback={<div style={{ minHeight: '100vh', background: DARK_GREEN }} />}>{children}</Suspense>
+    </ProtectedRoute>
+  )
+}
+
 export default function App() {
-  const [splashDone, setSplashDone] = useState(false)
+  const { loading, slow, failed, retryCheck } = useAuth()
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSplashDone(true), 3500)
-    return () => clearTimeout(timer)
-  }, [])
-
-  if (!splashDone) return <SplashScreen />
+  if (loading || failed) return <SplashScreen slow={slow} failed={failed} onRetry={retryCheck} />
 
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/select-branch" element={<ProtectedRoute><BranchSelector /></ProtectedRoute>} />
-      <Route path="/branch-setup" element={<ProtectedRoute><BranchSetup /></ProtectedRoute>} />
+      <Route path="/select-branch" element={<FullPage><BranchSelector /></FullPage>} />
+      <Route path="/branch-setup" element={<FullPage><BranchSetup /></FullPage>} />
       <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
         <Route path="companies" element={<Companies />} />

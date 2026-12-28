@@ -3,33 +3,67 @@ import api from '../services/api.js'
 
 const AuthContext = createContext(null)
 
+const SLOW_AFTER = 8000 // the server can be asleep and slow to wake up
+const STOP_AFTER = 60000
+
+const firstStep = () => (localStorage.getItem('token') ? 'running' : 'done')
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [check, setCheck] = useState(firstStep) // login check: running, slow, failed or done
+  const [attempt, setAttempt] = useState(0)
   const [selectedBranch, setSelectedBranch] = useState(() => {
     try { return JSON.parse(localStorage.getItem('selectedBranch')) } catch { return null }
   })
 
+  // Check the saved login when the app opens, and again on every "Try again"
   useEffect(() => {
-    checkAuth()
-  }, [])
+    if (!localStorage.getItem('token')) return
+    const controller = new AbortController()
+    const slowTimer = setTimeout(() => setCheck('slow'), SLOW_AFTER)
 
+    const verify = async () => {
+      try {
+        const { data } = await api.get('/auth/verify', { timeout: STOP_AFTER, signal: controller.signal })
+        if (!data.success) throw new Error('Unexpected answer from the server')
+        setUser(data.user)
+        setCheck('done')
+      } catch (err) {
+        if (controller.signal.aborted) return
+        // Only a 401 means the login is over. Anything else keeps it for the next try.
+        if (err.response?.status === 401) {
+          localStorage.removeItem('token')
+          setCheck('done')
+        } else {
+          setCheck('failed')
+        }
+      } finally {
+        clearTimeout(slowTimer)
+      }
+    }
+    verify()
+
+    return () => {
+      clearTimeout(slowTimer)
+      controller.abort()
+    }
+  }, [attempt])
+
+  const retryCheck = () => {
+    setCheck(firstStep())
+    setAttempt((n) => n + 1)
+  }
+
+  // Read the user again without the splash, for example after the profile is changed
   const checkAuth = async () => {
     try {
-      const token = localStorage.getItem('token')
-      if (!token) {
-        setLoading(false)
-        return
-      }
       const { data } = await api.get('/auth/verify')
-      if (data.success) {
-        setUser(data.user)
+      if (data.success) setUser(data.user)
+    } catch (err) {
+      if (err.response?.status === 401) {
+        localStorage.removeItem('token')
+        setUser(null)
       }
-    } catch {
-      localStorage.removeItem('token')
-      setUser(null)
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -65,7 +99,10 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, checkAuth, selectedBranch, selectBranch }}>
+    <AuthContext.Provider value={{
+      user, loading: check === 'running' || check === 'slow', slow: check === 'slow', failed: check === 'failed',
+      retryCheck, login, logout, checkAuth, selectedBranch, selectBranch,
+    }}>
       {children}
     </AuthContext.Provider>
   )

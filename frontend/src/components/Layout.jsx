@@ -1,8 +1,9 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { Suspense, useState, useEffect } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal } from 'react-icons/hi'
 import api from '../services/api.js'
+import PageLoading from './PageLoading.jsx'
 
 const navGroups = [
   { items: [{ to: '/', icon: HiOutlineHome, label: 'Home', end: true }] },
@@ -44,7 +45,8 @@ const navGroups = [
 export default function Layout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const chatPage = useLocation().pathname === '/ai-prediction' // the chat fills the screen, so no footer there
+  const { pathname } = useLocation()
+  const chatPage = pathname === '/ai-prediction' // the chat fills the screen, so no footer there
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [unread, setUnread] = useState(0)
 
@@ -164,7 +166,8 @@ export default function Layout() {
           </div>
         </header>
         <main id="main-content" className="flex-1 p-4 sm:p-6 overflow-y-auto">
-          <Outlet />
+          {/* The key shows the placeholder at once on every menu click. Without it the old page stays until the new file is here. */}
+          <Suspense key={pathname} fallback={<PageLoading />}><Outlet /></Suspense>
           {!chatPage && <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 20px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.03), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
               <span style={{ fontSize: '14px', animation: 'leafSpin 4s ease-in-out infinite' }}>🌿</span>
