@@ -124,7 +124,7 @@ export default function Customers() {
         onConfirm={handleDelete}
         typeText="DELETE"
         title={`Delete customer "${deleteTarget?.name}"?`}
-        message="This customer record will be permanently removed. Any outstanding balance data will be lost."
+        message="This customer will be hidden from your lists. Old bills will stay."
       />
     </div>
   )

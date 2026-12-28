@@ -16,6 +16,10 @@ const { nextNumber } = require('../utils/numbering');
 const { saveAll } = require('../utils/transaction');
 
 // ── BRANCH CRUD ──
+// Only these can be sent. isMain and isActive are never changed by a direct request.
+const FIELDS = ['name', 'code', 'address', 'phone', 'manager', 'baseCurrency'];
+const branchFields = (body = {}) => Object.fromEntries(FIELDS.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
+
 exports.getBranches = async (req, res) => {
   try { const branches = await Branch.find({ isActive: true }).sort({ isMain: -1, name: 1 }).lean(); res.json({ success: true, branches }); }
   catch (e) { res.status(500).json({ success: false, message: e.message }); }
@@ -29,15 +33,14 @@ exports.getBranchNames = async (req, res) => {
 exports.createBranch = async (req, res) => {
   try {
     const count = await Branch.countDocuments();
-    if (count === 0) req.body.isMain = true;
-    const branch = await Branch.create(req.body);
+    const branch = await Branch.create({ ...branchFields(req.body), isMain: count === 0 });
     res.status(201).json({ success: true, message: 'Branch created.', branch });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }
 };
 
 exports.updateBranch = async (req, res) => {
   try {
-    const b = await Branch.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const b = await Branch.findByIdAndUpdate(req.params.id, branchFields(req.body), { new: true, runValidators: true });
     if (!b) return res.status(404).json({ success: false, message: 'Not found' });
     res.json({ success: true, message: 'Updated.', branch: b });
   } catch (e) { res.status(400).json({ success: false, message: e.message }); }

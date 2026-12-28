@@ -143,7 +143,7 @@ export default function BranchManagement() {
           {b.phone && <p className="text-xs text-gv-muted mb-1">📞 {b.phone}</p>}
           <div className="flex justify-end gap-1 mt-3 pt-3 border-t border-gv-border">
             <button onClick={() => handleEdit(b)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600" title="Edit"><HiOutlinePencil className="w-4 h-4" /></button>
-            {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleDelete(b._id), typeText: b.name, confirmText: 'Deactivate', title: `Deactivate "${b.name}"?`, message: 'This branch will be deactivated. You can reactivate it later if needed.' })} className="p-2 rounded-lg hover:bg-amber-50 text-amber-500" title="Deactivate"><HiOutlineX className="w-4 h-4" /></button>}
+            {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleDelete(b._id), typeText: b.name, confirmText: 'Deactivate', title: `Deactivate "${b.name}"?`, message: 'This branch will be hidden. Its bills and stock will stay saved, but you cannot open it again in the app.' })} className="p-2 rounded-lg hover:bg-amber-50 text-amber-500" title="Deactivate"><HiOutlineX className="w-4 h-4" /></button>}
             {!b.isMain && <button onClick={() => setConfirmAction({ onConfirm: () => handleHardDelete(b._id, b.name), typeText: b.name, confirmText: 'Delete', title: `Delete "${b.name}" permanently?`, message: `⚠️ This will permanently delete this branch and ALL its data — inventory, sales, purchases, customers, payables, and more. This action CANNOT be undone.`, variant: 'danger' })} className="p-2 rounded-lg hover:bg-red-50 text-red-500" title="Delete permanently"><HiOutlineTrash className="w-4 h-4" /></button>}
           </div>
         </div>)}

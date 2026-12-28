@@ -524,3 +524,13 @@ test('a refused form can be sent again with the same id, and a wrong id is refus
   assert.equal((await sell(line(id, 1))).status, 201, 'without an id every request is a new bill');
   assert.equal(await stock(id), 1);
 });
+
+test('a direct request cannot change which branch is main or active', async () => {
+  const made = (await call('POST', '/branches', { name: 'Sneaky', code: 'SNK', phone: '0300', isMain: true, isActive: false })).branch;
+  assert.deepEqual([made.isMain, made.isActive, made.phone], [false, true, '0300']);
+  const main = await call('PUT', `/branches/${branchA}`, { isMain: false, isActive: false, manager: 'Haider', $set: { isMain: false } });
+  assert.deepEqual([main.status, main.branch.isMain, main.branch.isActive, main.branch.manager, main.branch.name], [200, true, true, 'Haider', 'Vehari']);
+  const other = await call('PUT', `/branches/${made._id}`, { isMain: true, createdAt: '2000-01-01', address: 'Club Road' });
+  assert.deepEqual([other.branch.isMain, other.branch.address, other.branch.createdAt], [false, 'Club Road', made.createdAt]);
+  assert.equal(await rows('branches', { isMain: true }), 1);
+});
