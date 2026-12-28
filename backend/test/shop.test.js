@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
+const http = require('node:http');
 const jwt = require('jsonwebtoken');
 const { randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
@@ -16,7 +17,7 @@ let server; let token; let branchA; let branchB; let company;
 
 const start = () => new Promise((resolve, reject) => {
   server = spawn('node', [path.join(__dirname, '../src/server.js')], {
-    env: { ...process.env, PORT, MONGODB_URI: DB, JWT_SECRET: 'test', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'first-pass', NODE_ENV: 'test' },
+    env: { ...process.env, PORT, MONGODB_URI: DB, JWT_SECRET: 'test', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'first-pass', NODE_ENV: 'test', ML_SERVICE_URL: `http://127.0.0.1:${PORT + 1}` },
   });
   server.stdout.on('data', (d) => String(d).includes('Port:') && resolve());
   server.on('exit', (code) => reject(new Error(`server stopped (${code})`)));
@@ -607,4 +608,116 @@ test('Money to Receive only reads', async () => {
   const { customers } = await call('GET', '/accounts/receivables');
   assert.equal(customers.find((c) => c._id === customer).outstandingBalance, 3000, 'the list still shows what the bills say');
   assert.deepEqual(await everything(), before);
+});
+
+// ── AI Help: the list of questions. A fake AI service answers, so no Gemini key and no Python is needed. ──
+const eventually = async (check) => {
+  for (let i = 0; ; i++) {
+    try { return await check(); } catch (error) { if (i > 40) throw error; }
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+};
+const chats = (query = '') => call('GET', `/predict/chats?${query}`);
+
+test('every question and answer is saved, and the answer never depends on it', async () => {
+  let reply = null; const asked = [];
+  const ai = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { asked.push(JSON.parse(body)); res.writeHead(reply ? 200 : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify(reply || { detail: 'secret reason' })); });
+  });
+  await new Promise((resolve) => { ai.listen(PORT + 1, '127.0.0.1', resolve); });
+  const { db } = mongoose.connection;
+  const say = (message, extra = {}) => call('POST', '/predict/agent-chat', { message, chatId: 'chat-one', ...extra });
+  try {
+    const product = await addItem('Polo');
+    const cardId = randomUUID().replace(/-/g, '');
+    reply = {
+      success: true, reply: 'کپاس: سفید مکھی۔', lang: 'ur', mode: 'smart', learned: null, chips: [{ label: '5 کلہ', send: '5 کلہ' }],
+      cards: [{ type: 'treatment', crop: 'کپاس', problem: 'سفید مکھی', medicine: { name: 'Polo' } }],
+      actions: [{ id: cardId, title: 'Naya bill', payload: {} }], state: { crop: 'Cotton', problem: 'Whitefly', waiting: 'area' }, log: { answered: true, photo: '' },
+    };
+    const urdu = await say('کپاس پر سفید مکھی ہے');
+    assert.equal(urdu.reply, reply.reply);
+    assert.equal(urdu.log, undefined, 'the screen does not get the log');
+    const row = await eventually(async () => { const { chats: [first] } = await chats(); assert.equal(first._id, urdu.turnId); return first; });
+    assert.deepEqual([row.question, row.lang, row.crop, row.problem, row.medicine, row.askedBack, row.chatId, row.photo, row.answered, row.error, row.wrong],
+      ['کپاس پر سفید مکھی ہے', 'ur', 'Cotton', 'Whitefly', 'Polo', 'area: 5 کلہ', 'chat-one', false, true, '', false]);
+    assert.ok(row.seconds >= 0 && row.branchId === branchA);
+
+    // A photo is never saved, only what the photo model said
+    const image = `data:image/jpeg;base64,${'A'.repeat(5000)}`;
+    reply = { ...reply, reply: 'Yeh fasal ki photo nahi hai.', lang: 'roman', cards: [], actions: [], chips: [], state: {}, log: { answered: true, photo: 'Gemini: not_plant 90%. Result: not_plant' } };
+    const photo = await say('', { imageBase64: image });
+    assert.equal(asked.at(-1).image_base64, image);
+    await eventually(async () => assert.equal(await rows('ai_chats', { _id: oid(photo.turnId) }), 1));
+    const saved = await db.collection('ai_chats').findOne({ _id: oid(photo.turnId) });
+    assert.deepEqual([saved.photo, saved.photoSaid, saved.crop, saved.question], [true, 'Gemini: not_plant 90%. Result: not_plant', '', '']);
+    assert.ok(!JSON.stringify(saved).includes('AAAA'));
+
+    // An older crop in the memory of the chat does not belong to a question about sales
+    reply = { ...reply, reply: 'Aaj ki dukan:', state: { crop: 'Cotton', problem: 'Whitefly', waiting: 'problem' }, cards: [{ type: 'summary' }], log: undefined };
+    const sale = await say('=1+1 Aaj ki "sale", kitni?');
+    // Not understood, and an error of the AI service
+    reply = { ...reply, reply: 'I did not understand that.', lang: 'en', cards: [], log: { answered: false, photo: '' } };
+    await say('qwrt');
+    await say('', { bill: { product, quantity: 2 } });
+    reply = null;
+    const failed = await say('Which medicine for cotton?');
+    assert.equal(failed.status, 502);
+    assert.ok(!failed.message.includes('secret'));
+    await eventually(async () => assert.equal((await chats()).total, 6));
+    assert.equal((await chats()).chats.find((c) => c._id === sale.turnId).crop, '');
+    assert.ok((await chats()).chats.some((c) => c.question === '2 Polo: bill'));
+
+    // "Ghalat hai" and Confirm
+    assert.equal((await call('POST', '/predict/wrong', { question: 'q', answer: 'a', turnId: urdu.turnId })).status, 201);
+    assert.equal((await call('POST', '/predict/wrong', { question: 'q', answer: 'a', turnId: { $ne: '' } })).status, 201);
+    assert.equal((await sell(line(product, 999), { requestId: cardId, aiTurn: urdu.turnId })).status, 400);
+    assert.equal((await chats('filter=wrong')).chats[0].cards[0].confirmed, false, 'a refused bill is not confirmed');
+    assert.equal((await sell(line(product, 1), { requestId: cardId, aiTurn: urdu.turnId })).status, 201);
+    await eventually(async () => assert.deepEqual((await chats('filter=wrong')).chats.map((c) => [c._id, c.cards[0].confirmed]), [[urdu.turnId, true]]));
+    assert.deepEqual((await chats('filter=error')).chats.map((c) => [c.question, c.answered]), [['Which medicine for cotton?', false]]);
+    assert.deepEqual((await chats('filter=noanswer')).chats.map((c) => c.question).sort(), ['2 Polo: bill', 'qwrt']);
+    assert.equal((await chats(`search=${encodeURIComponent('سفید')}`)).total, 1);
+    assert.equal((await chats('search=whitefly')).total, 1);
+    assert.equal((await chats('search=.*')).total, 0, 'signs are only text');
+    assert.equal((await call('GET', '/predict/chats', undefined, branchB)).total, 0);
+
+    // The file for Excel
+    const res = await fetch(`${API}/predict/chats/file`, { headers: { authorization: `Bearer ${token}`, 'x-branch-id': branchA } });
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    const csv = bytes.toString('utf8');
+    assert.equal(csv.trim().split('\r\n').length, 7);
+    assert.ok(csv.includes('"کپاس پر سفید مکھی ہے"') && csv.includes('"\'=1+1 Aaj ki ""sale"", kitni?"') && csv.includes('"Naya bill"'));
+    assert.equal((await fetch(`${API}/predict/chats/file`)).status, 401);
+
+    // The row cannot be saved: the owner still gets the answer
+    reply = { success: true, reply: 'Ji', lang: 'roman', cards: [], actions: [], chips: [], state: {} };
+    await block('ai_chats', true);
+    const anyway = await say('salam');
+    await new Promise((resolve) => { setTimeout(resolve, 500); }); // the row is saved after the answer
+    await block('ai_chats', false);
+    assert.deepEqual([anyway.status, anyway.reply], [200, 'Ji']);
+    assert.equal((await chats()).total, 6);
+
+    const ttl = (await db.collection('ai_chats').indexes()).find((i) => i.expireAfterSeconds);
+    assert.deepEqual([ttl.key, ttl.expireAfterSeconds], [{ createdAt: 1 }, 31536000]);
+  } finally {
+    ai.close();
+  }
+});
+
+test('text that looks like a formula is never run by Excel', async () => {
+  const { csv } = require('../src/services/aichat.service');
+  const AiChat = require('../src/models/AiChat');
+  const starts = ['=1', '+1', '-1', '@x', ' =1', '\t=1', '\n=1', '\u200e=1', '＝1'];
+  const branchId = new mongoose.Types.ObjectId();
+  await AiChat.create(starts.map((question) => ({ question: `${question},"`, reply: 'a\nb', branchId })));
+  let file = '';
+  for await (const part of csv({ branchId })) file += part;
+  const lines = file.trim().split('\r\n').slice(1);
+  assert.equal(lines.length, starts.length, 'a new line inside a question stays in its cell');
+  for (const l of lines) assert.match(l, /^"[^"]*","[^"]*","","'[^"]*,""","a b"/);
 });

@@ -67,6 +67,7 @@ class Shop:
     asked: str = ""                                            # the question we need answered before going on
     not_changed: str = ""                                      # said when a price for one customer did not become a shop price
     treated: str = ""                                          # our own sentence for the medicine card
+    photo_said: str = ""                                        # what the photo models said, only for the shop's own list of questions
     learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
     cards: list[dict[str, Any]] = field(default_factory=list)

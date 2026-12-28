@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
 import api, { ONE_MINUTE } from '../services/api.js'
-import { savedText } from '../utils/useFormId.js'
+import { newId, savedText } from '../utils/useFormId.js'
 import { shrinkPhoto } from '../utils/photo.js'
 import { AnswerCard, ConfirmCard } from '../components/ai/AnswerCards.jsx'
 import WordsModal from '../components/ai/WordsModal.jsx'
+import QuestionsModal from '../components/ai/QuestionsModal.jsx'
 import CameraModal from '../components/ai/CameraModal.jsx'
 import { textDir, words } from '../components/ai/labels.js'
 
@@ -23,10 +24,12 @@ export default function AIPrediction() {
   const [text, setText] = useState('')
   const [photo, setPhoto] = useState('')
   const [wordsOpen, setWordsOpen] = useState(false)
+  const [questionsOpen, setQuestionsOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [info, setInfo] = useState(null)
   const chatState = useRef({})
+  const chatId = useRef('') // the same for all questions of one chat, for the list of questions
   const lastPhoto = useRef('')
   const fileRef = useRef(null)
   const phoneCameraRef = useRef(null)
@@ -56,16 +59,17 @@ export default function AIPrediction() {
     const history = messages.filter((m) => !m.failed).slice(-8).map((m) => ({ role: m.role, content: m.memory || m.text }))
     add({ role: 'user', text: show ?? message, image: show === undefined || image === photo ? image : '' })
     setBusy(true)
+    if (!chatId.current) chatId.current = newId()
     try {
       if (image) lastPhoto.current = image
       // The assistant asked which crop is in the photo, so the same photo goes along with the answer
       const waitingForCrop = chatState.current.photo && chatState.current.waiting === 'crop'
       const { data } = await api.post('/predict/agent-chat', {
-        message, history, quick, bill, state: chatState.current, imageBase64: image || (waitingForCrop && !bill ? lastPhoto.current : null),
+        message, history, quick, bill, chatId: chatId.current, state: chatState.current, imageBase64: image || (waitingForCrop && !bill ? lastPhoto.current : null),
       })
       chatState.current = data.state || {}
       const shown = (data.cards || []).filter((c) => c.type === 'treatment' || c.type === 'check').map((c) => (c.type === 'check' ? `[asked: ${c.crop}, ${c.problem}?]` : `[shown: ${c.crop}, ${c.problem}, ${c.medicine?.name || 'no medicine in stock'}]`))
-      add({ role: 'assistant', text: data.reply, lang: data.lang, cards: data.cards, actions: data.actions, chips: data.chips, memory: [data.reply, ...shown].join(' ') })
+      add({ role: 'assistant', text: data.reply, lang: data.lang, cards: data.cards, actions: data.actions?.map((a) => ({ ...a, turnId: data.turnId })), chips: data.chips, turnId: data.turnId, memory: [data.reply, ...shown].join(' ') })
     } catch (err) {
       add({ role: 'assistant', failed: true, text: err.response?.data?.message || 'Internet ya AI service ka masla hai. Thori dair baad dobara koshish karein.', retry: { message, image, quick, bill, show } })
     } finally {
@@ -109,7 +113,7 @@ export default function AIPrediction() {
   const confirm = async (action) => {
     setAction(action.id, { status: 'saving', error: '' })
     try {
-      const { data } = await api({ method: action.method, url: action.endpoint, data: { ...action.payload, requestId: action.id }, ...ONE_MINUTE })
+      const { data } = await api({ method: action.method, url: action.endpoint, data: { ...action.payload, requestId: action.id, aiTurn: action.turnId }, ...ONE_MINUTE })
       const number = data.sale?.invoiceNumber
       setAction(action.id, { status: 'saved', result: savedText(data, number || data.message, number) })
       closeBill(action)
@@ -126,21 +130,24 @@ export default function AIPrediction() {
   const markWrong = (id, card) => {
     const index = messages.findIndex((m) => m.id === id)
     const question = messages.slice(0, index).reverse().find((m) => m.role === 'user')?.text || ''
-    api.post('/predict/wrong', { question, answer: `${card.crop}: ${card.problem}, ${card.medicine?.name || 'no medicine'}` }).then(loadInfo).catch(() => {})
+    api.post('/predict/wrong', { turnId: messages[index]?.turnId, question, answer: `${card.crop}: ${card.problem}, ${card.medicine?.name || 'no medicine'}` }).then(loadInfo).catch(() => {})
     ask({ message: 'Ghalat hai', quick: true })
   }
 
   const closeWords = useCallback(() => { setWordsOpen(false); loadInfo() }, [])
 
-  const newChat = () => { setMessages([]); chatState.current = {}; lastPhoto.current = '' }
+  const closeQuestions = useCallback(() => setQuestionsOpen(false), [])
+
+  const newChat = () => { setMessages([]); chatState.current = {}; chatId.current = ''; lastPhoto.current = '' }
 
   return (
     <div className="max-w-3xl mx-auto flex flex-col h-[calc(100dvh-105px)] min-h-[460px]">
       <div className="flex items-center justify-between gap-3 pb-2">
         <div>
-          <h1 className="text-2xl font-black text-gv-text">AI Help</h1>
+          <h1 className="text-2xl font-black text-gv-text whitespace-nowrap">AI Help</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+        <button type="button" onClick={() => setQuestionsOpen(true)} className="shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl border border-gv-border bg-white text-sm font-semibold text-gv-text hover:bg-gv-bg">Questions</button>
         {info?.newNotes > 0 && (
           <button type="button" onClick={() => setWordsOpen(true)} className="shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 text-sm font-semibold text-amber-900 hover:bg-amber-100">New words ({info.newNotes})</button>
         )}
@@ -246,6 +253,7 @@ export default function AIPrediction() {
       </div>
 
       <WordsModal open={wordsOpen} onClose={closeWords} />
+      <QuestionsModal open={questionsOpen} onClose={closeQuestions} />
       <CameraModal open={cameraOpen} onPhoto={takePhoto} onClose={closeCamera} onGallery={openGallery} />
     </div>
   )

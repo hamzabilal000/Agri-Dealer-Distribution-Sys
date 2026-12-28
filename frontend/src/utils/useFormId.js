@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
 
 // One random id for a form that must never save twice. Call renew() when the form opens and after it is saved.
 // A retry sends the same id, so the server gives the first answer again and saves nothing new.

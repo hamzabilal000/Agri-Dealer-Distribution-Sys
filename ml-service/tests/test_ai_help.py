@@ -608,3 +608,19 @@ def test_tela_with_a_name_or_on_wheat_needs_no_question():
     first = ask("tela lag gaya hai")
     assert first["cards"] == [] and "Kapas" in [c["label"] for c in first["chips"]]
     assert len(ask("Kapas", first["state"])["chips"]) == 2
+
+
+def test_list_of_questions_gets_what_it_needs(monkeypatch):
+    assert ask("kpas pe sfed mkhi")["log"] == {"answered": True, "photo": ""}
+    assert ask("qwrt zxcv")["log"]["answered"] is False
+    seen = ask("cotton", image=picture())["log"]
+    assert "Photo model: Cotton" in seen["photo"] and "Result:" in seen["photo"]
+    # With Gemini: both opinions are written down, and the answer is the same as before
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(agent, "make_llm", lambda *a: None)
+    monkeypatch.setattr(photo, "ask_gemini", lambda *a: PhotoCheck(subject="other_plant", clear=True, confidence=0.9))
+    answer = ask("", image=picture())
+    assert answer["log"]["photo"] == "Gemini: other_plant 90%. Result: other_plant" and not answer["cards"]
+    monkeypatch.setattr(photo, "ask_gemini", lambda *a: PhotoCheck(subject="farm_crop", clear=True, crop="Cotton", problem="Whitefly", confidence=0.95))
+    said = ask("", image=picture())["log"]["photo"]
+    assert said.startswith("Gemini: farm_crop, Cotton, Whitefly 95%. Photo model: Cotton, ") and said.endswith("Result: problem")

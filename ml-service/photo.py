@@ -85,8 +85,20 @@ def _known(name: str, table: dict[str, Any]) -> str | None:
     return None
 
 
-def combine(check: PhotoCheck, image: Image.Image, crop_hint: str | None) -> dict[str, Any]:
-    """Joins Gemini's look at the photo with the trained model's opinion."""
+def in_words(check: PhotoCheck | None, seen: dict[str, Any], result: str) -> str:
+    """What the photo models said, in one line, for the shop's list of questions. It changes no answer."""
+    parts = []
+    if check:
+        health = "healthy" if check.healthy else check.problem
+        parts.append(f"Gemini: {', '.join(t for t in (check.subject, check.crop, health, check.product_name) if t)} {check.confidence:.0%}{'' if check.clear else ', not clear'}")
+    if seen:
+        parts.append(f"Photo model: {seen['crop']}, {seen['problem']} {seen['confidence']:.0%}")
+    parts.append(f"Result: {result}")
+    return ". ".join(parts)
+
+
+def combine(check: PhotoCheck, image: Image.Image, crop_hint: str | None, seen: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Joins Gemini's look at the photo with the trained model's opinion, which is also written into `seen`."""
     if check.subject == "medicine_pack":
         return {"result": "medicine_pack", "product": check.product_name}
     if check.subject in ("not_plant", "other_plant"):
@@ -98,6 +110,8 @@ def combine(check: PhotoCheck, image: Image.Image, crop_hint: str | None) -> dic
     if not crop:
         return {"result": "ask_crop"}
     local = vision_classifier.read(image, crop)
+    if seen is not None and local["guesses"]:
+        seen.update(local["guesses"][0])
     # The model only gets a say when the photo really looked like this crop to it
     guess = local["guesses"][0] if local["guesses"] and local["crop_share"] >= 0.5 else None
 
@@ -116,14 +130,18 @@ def combine(check: PhotoCheck, image: Image.Image, crop_hint: str | None) -> dic
     return {"result": "problem", "crop": crop, "problem": problem, "sure": sure}
 
 
-def basic_read(image: Image.Image, crop: str | None) -> dict[str, Any]:
+def basic_read(image: Image.Image, crop: str | None, seen: dict[str, Any] | None = None) -> dict[str, Any]:
     """Without Gemini nothing can tell a tree from a crop, so the user must name the crop first."""
     open_guess = vision_classifier.read(image)["guesses"][0]
+    if seen is not None:
+        seen.update(open_guess)
     if open_guess["not_crop"] and open_guess["confidence"] >= 0.5:  # after retraining with a Not_Crop class
         return {"result": "other_plant"}
     if not crop:
         return {"result": "ask_crop"}
     local = vision_classifier.read(image, crop)
+    if seen is not None and local["guesses"]:
+        seen.update(local["guesses"][0])
     guess = local["guesses"][0] if local["guesses"] else None
     if not guess or local["crop_share"] < 0.8 or guess["confidence"] < 0.8 or problem_group(guess["problem"]) == "unknown":
         return {"result": "ask_problem", "crop": crop}

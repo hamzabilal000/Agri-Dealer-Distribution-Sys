@@ -511,21 +511,23 @@ def photo_turn(data: str, message: str, shop: Shop, started: float) -> tuple[str
     crop, area = find_crop(message), read_area(message)
     if area:
         shop.state.update(area_value=area[0], area_unit=area[1])
-    outcome, mode = None, "basic"
+    check, seen, outcome, mode = None, {}, None, "basic"
     for name in model_names() if api_key() else []:
         left = TIME_LIMIT - (time.monotonic() - started)
         if left < 8:
             break
         try:
             check = photo_check.ask_gemini(image, make_llm(name, min(25, left)), crop, message)
-            outcome, mode = photo_check.combine(check, image, crop), "smart"
+            outcome, mode = photo_check.combine(check, image, crop, seen), "smart"
             break
         except Exception as exc:
             log.warning("Photo check with %s failed: %s: %s", name, type(exc).__name__, str(exc)[:200])
     if outcome is None:
-        outcome = photo_check.basic_read(image, crop)
+        check, seen = None, {}
+        outcome = photo_check.basic_read(image, crop, seen)
 
     result = outcome["result"]
+    shop.photo_said = photo_check.in_words(check, seen, result)
     if result in ("not_plant", "other_plant", "bad_photo"):
         shop.state.update(crop=None, problem=None, waiting=None)
         return shop.say(result), mode
@@ -606,8 +608,13 @@ def run_turn(message: str, shop: Shop, history: list[dict[str, str]], image: str
     return finish(shop, reply, mode)
 
 
+NO_ANSWER = ("unclear", "unknown_problem", "bad_photo", "broken_photo")
+
+
 def finish(shop: Shop, reply: str, mode: str) -> dict[str, Any]:
     return {
         "reply": reply, "lang": shop.lang, "cards": shop.cards, "actions": shop.actions, "chips": shop.chips,
         "state": shop.state, "mode": mode, "learned": shop.learned,
+        # Only for the shop's own list of questions. The backend takes it out before the screen gets the answer.
+        "log": {"answered": reply not in [shop.say(k) for k in NO_ANSWER], "photo": shop.photo_said},
     }

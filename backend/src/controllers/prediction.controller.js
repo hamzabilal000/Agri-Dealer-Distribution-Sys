@@ -1,4 +1,7 @@
+const { pipeline } = require('node:stream/promises');
+const mongoose = require('mongoose');
 const { requestInfo, requestAgentChat } = require('../services/ml.service');
+const { csv, listQuery, markWrong, saveTurn } = require('../services/aichat.service');
 const { dayStart, dayEnd } = require('../utils/dates');
 const { httpError, sendError } = require('../utils/httpError');
 const Inventory = require('../models/Inventory');
@@ -7,6 +10,7 @@ const Sale = require('../models/Sale');
 const Payable = require('../models/Payable');
 const Branch = require('../models/Branch');
 const AiNote = require('../models/AiNote');
+const AiChat = require('../models/AiChat');
 
 // Only what the assistant needs. Cost prices, CNIC numbers and addresses never leave the backend.
 const INVENTORY_FIELDS = 'productName companyName packagingSize activeIngredient chemicalType targetCrops targetIssues dosePerAcreValue dosePerAcreUnit safetyNotes expiryDate salePricePerUnit quantity unit lowStockThreshold isActive';
@@ -69,10 +73,15 @@ exports.getInfo = async (req, res) => {
 };
 
 exports.agentChat = async (req, res) => {
+  const started = Date.now();
+  // The row for the list of questions. It gets a number now, so "Ghalat hai" and Confirm can find it later.
+  const turn = { id: new mongoose.Types.ObjectId(), branchId: req.branchId, chatId: req.body.chatId };
+  const save = (result) => turn.question !== undefined && saveTurn({ ...turn, ...result, seconds: (Date.now() - started) / 1000 });
   try {
     const { message = '', imageBase64 = null, history = [], state = {}, bill = null, quick = false } = req.body;
     const text = String(message).trim().slice(0, 2000);
     if (!text && !imageBase64 && !bill) throw httpError(400, 'Write a message or add a photo.');
+    Object.assign(turn, { question: text, photo: Boolean(imageBase64) });
 
     const turns = (Array.isArray(history) ? history : []).slice(-8)
       .map((t) => ({ role: t?.role === 'assistant' ? 'assistant' : 'user', content: String(t?.content || '').slice(0, 1500) }));
@@ -80,10 +89,11 @@ exports.agentChat = async (req, res) => {
       loadShop(req),
       AiNote.find({ kind: 'word', status: 'approved' }).select('phrase problem -_id').limit(1000).lean(),
     ]);
+    if (bill && !text) turn.question = `${Number(bill.quantity) || ''} ${shop.inventory.find((i) => String(i._id) === String(bill.product))?.productName || ''}: bill`.trim();
     const answer = await requestAgentChat({
       ...shop, words, message: text, history: turns, image_base64: imageBase64, bill: bill ? { product: String(bill.product), quantity: Number(bill.quantity) || 0 } : null, quick: Boolean(quick), state: state && typeof state === 'object' ? state : {},
     });
-    const { learned, ...reply } = answer;
+    const { learned, log, ...reply } = answer;
     if (learned?.phrase && learned?.problem) {
       // Saved for the owner to look at. It changes nothing until he approves it.
       const asked = turns.filter((t) => t.role === 'user').map((t) => t.content).reverse().find((c) => c.toLowerCase().includes(learned.phrase.toLowerCase()));
@@ -93,18 +103,44 @@ exports.agentChat = async (req, res) => {
         { upsert: true }
       );
     }
-    res.json(reply);
-  } catch (error) { sendError(res, error); }
+    res.json({ ...reply, turnId: turn.id });
+    await save({ answer }); // after the answer, so the owner never waits for it
+  } catch (error) {
+    sendError(res, error);
+    await save({ error: error.message });
+  }
 };
 
 // "Ghalat hai" under an answer
 exports.reportWrong = async (req, res) => {
   try {
-    const { question = '', answer = '' } = req.body;
+    const { question = '', answer = '', turnId } = req.body;
     if (!String(answer).trim()) throw httpError(400, 'Nothing to report.');
     await AiNote.create({ kind: 'wrong', question: String(question).slice(0, 500), answer: String(answer).slice(0, 500), askedBy: req.user.username, count: 1 });
+    await markWrong(turnId);
     res.status(201).json({ success: true, message: 'Reported.' });
   } catch (error) { sendError(res, error); }
+};
+
+// The list behind the "Questions" button
+const PAGE = 30;
+exports.getChats = async (req, res) => {
+  try {
+    const query = listQuery(req.query, req.branchId);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const [total, chats] = await Promise.all([AiChat.countDocuments(query), AiChat.find(query).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * PAGE).limit(PAGE).lean()]);
+    res.json({ success: true, total, more: page * PAGE < total, chats });
+  } catch (error) { sendError(res, error); }
+};
+
+exports.getChatsFile = async (req, res) => {
+  try {
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="ai-questions.csv"' });
+    await pipeline(csv(listQuery(req.query, req.branchId)), res);
+  } catch (error) {
+    if (!res.headersSent) return sendError(res, error);
+    console.error('Question file stopped:', error.message); // the connection is closed, so the screen shows an error and no half file
+  }
 };
 
 exports.getNotes = async (req, res) => {

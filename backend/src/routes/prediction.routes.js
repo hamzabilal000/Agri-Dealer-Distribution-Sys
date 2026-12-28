@@ -17,6 +17,8 @@ router.use(protect);
 router.get('/info', c.getInfo);
 router.post('/agent-chat', chatLimiter, c.agentChat);
 router.post('/wrong', c.reportWrong);
+router.get('/chats', c.getChats);
+router.get('/chats/file', c.getChatsFile);
 router.get('/notes', c.getNotes);
 router.put('/notes/:id', c.updateNote);
 
