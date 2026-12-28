@@ -73,7 +73,7 @@ exports.getCompanyLedger = async (req, res) => {
 };
 
 // ── RECEIVABLES SUMMARY (all who owe money) ──
-// Includes BOTH linked customers AND walk-in credit sales
+// Includes BOTH linked customers AND walk-in credit sales. Only reads: balances are saved together with each bill.
 exports.getReceivables = async (req, res) => {
   try {
     const bf = {};
@@ -120,11 +120,6 @@ exports.getReceivables = async (req, res) => {
       const cust = await Customer.findById(id).lean();
       if (!cust) continue;
 
-      // Sync customer record if outstandingBalance is stale
-      if (Math.abs((cust.outstandingBalance || 0) - entry.totalOwed) > 0.01) {
-        await Customer.findByIdAndUpdate(id, { outstandingBalance: entry.totalOwed });
-      }
-
       customers.push({
         ...cust,
         outstandingBalance: entry.totalOwed,
@@ -143,15 +138,6 @@ exports.getReceivables = async (req, res) => {
         saleCount: entry.saleCount,
         isWalkin: true,
       });
-    }
-
-    // ── 5. Fix stale customer records (outstandingBalance > 0 but no unpaid sales) ──
-    const owingIds = new Set([...customerMap.keys()]);
-    const staleCustomers = await Customer.find({ outstandingBalance: { $gt: 0 }, isActive: true, ...bf }).lean();
-    for (const c of staleCustomers) {
-      if (!owingIds.has(c._id.toString())) {
-        await Customer.findByIdAndUpdate(c._id, { outstandingBalance: 0 });
-      }
     }
 
     customers.sort((a, b) => b.outstandingBalance - a.outstandingBalance);

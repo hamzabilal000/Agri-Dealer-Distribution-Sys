@@ -399,6 +399,18 @@ const ACTIONS = {
     last: 'notifications',
     make: async (id, customer) => { await creditSale(id, customer); await creditSale(id, customer); return ['POST', '/accounts/collect-payment', { customerId: customer, amount: 9000 }]; },
   },
+  'new product': {
+    last: 'notifications', // on credit and low on stock, so it writes everywhere a new product can
+    make: () => ['POST', '/inventory', { company, productName: 'Step product', quantity: 2, lowStockThreshold: 10, purchasePricePerUnit: 10, salePricePerUnit: 20, unit: 'bottles', purchaseMode: 'credit' }],
+  },
+  'product edit, on credit': {
+    last: 'payables',
+    make: async (id) => ['PUT', `/inventory/${await addItem(`Edit ${id}`, 10, { purchaseMode: 'credit' })}`, { quantity: 12, purchasePricePerUnit: 1100, purchaseMode: 'credit' }],
+  },
+  'product edit, credit to cash': {
+    last: 'stocklogs', // after this it only deletes the unpaid bill, which a validator cannot refuse
+    make: async (id) => ['PUT', `/inventory/${await addItem(`Edit ${id}`, 10, { purchaseMode: 'credit' })}`, { quantity: 12, purchaseMode: 'debit' }],
+  },
   'stock in': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/stock-in`, { quantity: 3 }] },
   'stock out': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/stock-out`, { quantity: 3 }] },
   'stock adjust': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/adjust`, { newQuantity: 7 }] },
@@ -547,4 +559,52 @@ test('a direct request cannot change which branch is main or active', async () =
   const other = await call('PUT', `/branches/${made._id}`, { isMain: true, createdAt: '2000-01-01', address: 'Club Road' });
   assert.deepEqual([other.branch.isMain, other.branch.address, other.branch.createdAt], [false, 'Club Road', made.createdAt]);
   assert.equal(await rows('branches', { isMain: true }), 1);
+});
+
+test('loading and undoing the register changes everything or nothing', async (t) => {
+  if (!(await hasTransactions())) return t.skip(NEEDS_REPLICA_SET);
+  const run = (...args) => new Promise((resolve) => {
+    const child = spawn('node', [path.join(__dirname, '../src/scripts/load-register.js'), '--yes', ...args], { env: { ...process.env, MONGODB_URI: DB } });
+    child.on('exit', resolve);
+  });
+  const { db } = mongoose.connection;
+  const refuse = (name, validator) => db.command({ collMod: name, validator });
+  assert.equal(await run('--undo'), 0);
+  // Undo: the old products come back first, then the register products are hidden. Only the second step fails.
+  assert.equal(await run(), 0);
+  const loaded = await everything();
+  await refuse('inventories', { hiddenByUndo: { $ne: true } });
+  assert.equal(await run('--undo'), 1);
+  await refuse('inventories', {});
+  assert.deepEqual(await everything(), loaded, 'a failed undo changes nothing');
+  assert.equal(await run('--undo'), 0);
+
+  // Load with the button: a new branch company, new products, the hidden ones shown, the old ones hidden, their alerts closed
+  const low = await addItem('Low before register', 1, { lowStockThreshold: 10 });
+  await db.collection('inventories').deleteMany({ registerKey: { $gt: '' } });
+  await db.collection('companies').deleteMany({ name: 'Company not set' });
+  const before = await everything();
+  const { old } = await call('GET', '/inventory/register');
+  for (const [name, validator] of [['companies', { blocked: true }], ['inventories', { registerKey: { $in: [null, ''] } }], ['inventories', { hiddenByRegister: { $ne: true } }], ['notifications', { isDismissed: { $ne: true } }]]) {
+    await refuse(name, validator);
+    const result = await call('POST', '/inventory/register', { remove: old.length });
+    await refuse(name, {});
+    assert.ok(result.status >= 400, `${name} was refused`);
+    assert.deepEqual(await everything(), before, `load: something changed although ${name} failed`);
+  }
+  assert.equal((await call('POST', '/inventory/register', { remove: old.length })).status, 200);
+  assert.equal(await rows('notifications', { reference: oid(low), isDismissed: false }), 0);
+  assert.equal(await run('--undo'), 0);
+  assert.equal(await stock(low), 1);
+});
+
+test('Money to Receive only reads', async () => {
+  const id = await addItem('Receivable item');
+  const customer = await addCustomer('Receivable customer');
+  await sell(line(id, 2), { customer, paymentMode: 'credit' });
+  await mongoose.connection.db.collection('customers').updateOne({ _id: oid(customer) }, { $set: { outstandingBalance: 5 } });
+  const before = await everything();
+  const { customers } = await call('GET', '/accounts/receivables');
+  assert.equal(customers.find((c) => c._id === customer).outstandingBalance, 3000, 'the list still shows what the bills say');
+  assert.deepEqual(await everything(), before);
 });

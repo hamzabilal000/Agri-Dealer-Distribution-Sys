@@ -432,10 +432,12 @@ exports.getRegisterPlan = async (req, res) => {
 exports.loadRegister = async (req, res) => {
   try {
     if (req.user.role !== 'admin') throw httpError(403, 'Only the admin can do this.');
-    const { old, loaded } = await register.plan();
-    if (loaded) throw httpError(400, 'The register products are already loaded.');
-    if (Number(req.body.remove) !== old.length) throw httpError(409, 'The stock changed in the meantime. Please check the list again.');
-    const done = await register.load();
+    const done = await saveAll(async () => {
+      const { old, loaded } = await register.plan();
+      if (loaded) throw httpError(400, 'The register products are already loaded.');
+      if (Number(req.body.remove) !== old.length) throw httpError(409, 'The stock changed in the meantime. Please check the list again.');
+      return register.load();
+    });
     res.json({ success: true, message: `${done.added} products added, ${done.hidden} old products removed.`, ...done });
   } catch (error) { sendError(res, error); }
 };

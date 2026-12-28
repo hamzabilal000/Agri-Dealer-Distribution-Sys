@@ -9,6 +9,7 @@ const Inventory = require('../models/Inventory');
 const Company = require('../models/Company');
 const Branch = require('../models/Branch');
 const Notification = require('../models/Notification');
+const { checkTransactions, saveAll } = require('../utils/transaction');
 // In the order of the register, so the list on the screen can be checked against the book
 const products = require('../data/register-products.json').sort((a, b) => (a.page || 9999) - (b.page || 9999));
 
@@ -30,10 +31,11 @@ async function plan() {
   return { old, branches: await branchesToFill() };
 }
 
+// load and undo change many records, so run them inside saveAll
 async function load() {
   const { old, branches } = await plan();
   let added = 0;
-  // New products first: if the connection drops half way, the shop still has its old list
+  // New products first: without transactions, the shop still has its old list if the connection drops half way
   for (const branchId of branches) {
     let company = await Company.findOne({ name: NO_COMPANY, branchId, isActive: true });
     if (!company) company = await Company.create({ name: NO_COMPANY, branchId, notes: 'Products from the register. Edit each product to choose its real company.' });
@@ -66,6 +68,7 @@ async function undo() {
 async function main() {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/GreenVault_75k';
   await mongoose.connect(uri);
+  await checkTransactions();
   console.log(`\nDatabase: ${mongoose.connection.name} @ ${mongoose.connection.host}\n`);
   const ask = async (text) => {
     if (process.argv.includes('--yes')) return true;
@@ -77,7 +80,7 @@ async function main() {
 
   if (process.argv.includes('--undo')) {
     if (!(await ask('This brings the old products back and hides the register products.'))) return console.log('Stopped. Nothing changed.');
-    const done = await undo();
+    const done = await saveAll(undo);
     return console.log(`\nDone. ${done.back} old products are back, ${done.hidden} register products are hidden.`);
   }
 
@@ -90,7 +93,7 @@ async function main() {
   console.log(`\n${products.length} products from your register will be shown instead, with stock 0 and price 0.`);
   console.log(`Branch: ${names.join(', ') || 'no branch'}\nCompanies, customers and old bills stay as they are.\n`);
   if (!(await ask('If a product in the list above is REAL, stop here and tell Claude.'))) return console.log('Stopped. Nothing changed.');
-  const done = await load();
+  const done = await saveAll(load);
   console.log(`\nDone. ${done.added} added, ${done.hidden} hidden. To go back, run undo-register-products.bat`);
 }
 

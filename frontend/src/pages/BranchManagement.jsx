@@ -171,7 +171,7 @@ export default function BranchManagement() {
             <td className="px-4 py-3 text-xs text-gv-muted">{new Date(t.createdAt).toLocaleDateString()}</td>
             <td className="px-4 py-3"><div className="flex gap-1">
               {t.status === 'in_transit' && <button onClick={() => receiveTransfer(t._id)} className="px-2 py-1 rounded bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">Receive</button>}
-              {(t.status === 'pending' || t.status === 'in_transit') && <button onClick={() => setConfirmAction({ onConfirm: () => cancelTransfer(t._id), title: 'Cancel this transfer?', message: 'This stock transfer will be cancelled and items will not be moved.' })} className="px-2 py-1 rounded bg-red-50 text-red-600 text-xs font-semibold hover:bg-red-100">Cancel</button>}
+              {(t.status === 'pending' || t.status === 'in_transit') && <button onClick={() => setConfirmAction({ onConfirm: () => cancelTransfer(t._id), title: 'Cancel this transfer?', message: `This stock transfer will be cancelled. The items go back to the stock of ${t.sourceBranchName}.` })} className="px-2 py-1 rounded bg-red-50 text-red-600 text-xs font-semibold hover:bg-red-100">Cancel</button>}
             </div></td>
           </tr>)}</tbody></table>}
       </div>}
