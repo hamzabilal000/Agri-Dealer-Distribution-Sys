@@ -356,3 +356,112 @@ test('uploaded files need a login', async () => {
     fs.unlinkSync(file);
   }
 });
+
+// ── Everything is saved or nothing. These need a MongoDB with transactions (a replica set). ──
+const hasTransactions = async () => Boolean((await mongoose.connection.db.admin().command({ hello: 1 })).setName);
+const NEEDS_REPLICA_SET = 'this MongoDB is not a replica set';
+
+// Every record in the shop, to compare before and after. Counters only make numbers, a gap there is harmless.
+async function everything(skip = []) {
+  const { db } = mongoose.connection;
+  const out = {};
+  for (const { name } of await db.listCollections().toArray()) {
+    if (!['counters', 'users', ...skip].includes(name)) out[name] = await db.collection(name).find().sort({ _id: 1 }).toArray();
+  }
+  return out;
+}
+const block = (name, blocked) => mongoose.connection.db.command({ collMod: name, validator: blocked ? { blocked: true } : {} });
+
+const COLLECTIONS = ['inventories', 'stocklogs', 'sales', 'customers', 'notifications', 'purchases', 'payables', 'cashbook', 'stock_transfers', 'deletedrecords'];
+const line = (inventory, quantity = 4) => [{ inventory, quantity }];
+const buy = (inventory, paymentMode) => call('POST', '/purchases', { company, paymentMode, items: [{ inventory, quantity: 5, purchasePrice: 1000 }] });
+const creditSale = async (id, customer) => (await sell(line(id), { customer, paymentMode: 'credit' })).sale._id;
+
+// Each one prepares new records and returns the request to test. `last` is where its last step is saved.
+const ACTIONS = {
+  'sale, cash': { last: 'cashbook', make: (id, customer) => ['POST', '/sales', { items: line(id), customer, paymentMode: 'cash' }] },
+  'sale, partial': { last: 'cashbook', make: (id, customer) => ['POST', '/sales', { items: line(id), customer, paymentMode: 'partial', paidAmount: 1000 }] },
+  'sale edit': { last: 'cashbook', make: async (id, customer) => ['PUT', `/sales/${(await sell(line(id), { customer })).sale._id}`, { items: line(id, 2), paymentMode: 'cash' }] },
+  'sale delete': { last: 'cashbook', make: async (id, customer) => ['DELETE', `/sales/${(await sell(line(id), { customer })).sale._id}`] },
+  'sale payment': { last: 'cashbook', make: async (id, customer) => ['POST', `/sales/${await creditSale(id, customer)}/pay`, { amount: 500 }] },
+  'sale return': { last: 'cashbook', make: async (id, customer) => ['POST', `/sales/${(await sell(line(id), { customer })).sale._id}/return`, { items: line(id, 1) }] },
+  'purchase, cash': { last: 'cashbook', make: (id) => ['POST', '/purchases', { company, paymentMode: 'cash', items: [{ inventory: id, quantity: 5, purchasePrice: 1000 }] }] },
+  'purchase, credit': { last: 'stocklogs', make: (id) => ['POST', '/purchases', { company, paymentMode: 'credit', items: [{ inventory: id, quantity: 5, purchasePrice: 1000 }] }] },
+  'purchase payment': { last: 'cashbook', make: async (id) => ['POST', `/purchases/${(await buy(id, 'credit')).purchase._id}/pay`, { amount: 700 }] },
+  'purchase return, cash': { last: 'purchases', make: async (id) => ['POST', `/purchases/${(await buy(id, 'cash')).purchase._id}/return`, { items: line(id, 2) }] },
+  'purchase return, credit': { last: 'purchases', make: async (id) => ['POST', `/purchases/${(await buy(id, 'credit')).purchase._id}/return`, { items: line(id, 2) }] },
+  'bill to pay payment': { last: 'cashbook', make: async (id) => ['POST', `/payables/${(await buy(id, 'credit')).purchase.payable}/pay`, { paidAmount: 700 }] },
+  'customer payment on two bills': {
+    last: 'notifications',
+    make: async (id, customer) => { await creditSale(id, customer); await creditSale(id, customer); return ['POST', '/accounts/collect-payment', { customerId: customer, amount: 9000 }]; },
+  },
+  'stock in': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/stock-in`, { quantity: 3 }] },
+  'stock out': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/stock-out`, { quantity: 3 }] },
+  'stock adjust': { last: 'stocklogs', make: (id) => ['POST', `/inventory/${id}/adjust`, { newQuantity: 7 }] },
+  'transfer create': { last: 'notifications', make: (id) => ['POST', '/branches/transfers', { sourceBranch: branchA, destinationBranch: branchB, items: line(id) }] },
+  'transfer receive': { last: 'stocklogs', make: async (id) => ['PUT', `/branches/transfers/${(await call('POST', '/branches/transfers', { sourceBranch: branchA, destinationBranch: branchB, items: line(id) })).transfer._id}/receive`] },
+  'transfer cancel': { last: 'stocklogs', make: async (id) => ['PUT', `/branches/transfers/${(await call('POST', '/branches/transfers', { sourceBranch: branchA, destinationBranch: branchB, items: line(id) })).transfer._id}/cancel`] },
+};
+
+test('when any step of an action fails, nothing at all is changed', async (t) => {
+  if (!(await hasTransactions())) return t.skip(NEEDS_REPLICA_SET);
+  await addCustomer('Opens the collection');
+  for (const [name, { last, make }] of Object.entries(ACTIONS)) {
+    await t.test(name, async () => {
+      const failedAt = [];
+      for (const collection of COLLECTIONS) {
+        const id = await addItem(`Step ${name} ${collection}`, 50);
+        const [method, url, body] = await make(id, await addCustomer(`Step ${name} ${collection}`));
+        const before = await everything();
+        await block(collection, true);
+        const result = await call(method, url, body);
+        await block(collection, false);
+        if (result.status < 400) continue; // this action does not write there
+        failedAt.push(collection);
+        assert.deepEqual(await everything(), before, `${name}: something changed although ${collection} failed`);
+        const again = await call(method, url, body);
+        assert.ok(again.status < 300, `${name} works again after ${collection} failed: ${again.message}`);
+      }
+      assert.ok(failedAt.includes(last), `${name}: the last step (${last}) was tested`);
+      assert.ok(failedAt.length >= 2, `${name}: changes more than one place`);
+    });
+  }
+});
+
+test('20 sales at the same moment with 10 in stock: 10 save, khata and cash match', async () => {
+  const id = await addItem('Rush item', 10);
+  const customer = await addCustomer('Rush customer');
+  const money = await cash();
+  const results = await Promise.all(Array.from({ length: 20 }, (_, i) => sell([{ inventory: id, quantity: 1 }], { customer, paymentMode: i % 2 ? 'credit' : 'cash' })));
+  const saved = results.filter((r) => r.status === 201).map((r) => r.sale);
+  assert.equal(saved.length, 10);
+  assert.ok(results.filter((r) => r.status !== 201).every((r) => r.status === 400 && /Insufficient stock/.test(r.message)));
+  assert.equal(await stock(id), 0);
+  const total = (mode) => saved.filter((s) => s.paymentMode === mode).reduce((sum, s) => sum + s.totalAmount, 0);
+  assert.equal((await call('GET', `/customers/${customer}`)).customer.outstandingBalance, total('credit'));
+  assert.equal((await cash()) - money, total('cash'));
+});
+
+test('a server killed in the middle of a sale leaves nothing behind', async (t) => {
+  if (!(await hasTransactions())) return t.skip(NEEDS_REPLICA_SET);
+  const admin = mongoose.connection.db.admin();
+  const id = await addItem('Killed item', 30);
+  await sell(line(id)); // opens the cash book day
+  const before = await everything(['notifications']);
+  // Holds the server on its first "update", which is the cash book: stock and bill are already written
+  let point;
+  try {
+    point = await admin.command({ configureFailPoint: 'failCommand', mode: { times: 1 }, data: { failCommands: ['update'], blockConnection: true, blockTimeMS: 5000 } });
+  } catch { return t.skip('start mongod with --setParameter enableTestCommands=1 for this test'); }
+  const lost = sell(line(id)).catch(() => 'no answer');
+  await admin.command({ waitForFailPoint: 'failCommand', timesEntered: point.count + 1, maxTimeMS: 5000 });
+  server.removeAllListeners('exit');
+  const dead = new Promise((resolve) => { server.on('exit', resolve); });
+  server.kill('SIGKILL');
+  await dead;
+  assert.equal(await lost, 'no answer');
+  await start();
+  assert.deepEqual(await everything(['notifications']), before);
+  assert.equal((await sell(line(id))).status, 201);
+  assert.equal(await stock(id), 22);
+});

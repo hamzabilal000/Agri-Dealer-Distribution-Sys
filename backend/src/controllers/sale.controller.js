@@ -10,6 +10,7 @@ const { nextNumber } = require('../utils/numbering');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
 const { dayRange } = require('../utils/dates');
+const { currentTransaction, saveAll } = require('../utils/transaction');
 
 const MODES = ['cash', 'credit', 'partial', 'bank_transfer'];
 const round = (n) => Math.round(n * 100) / 100;
@@ -72,50 +73,59 @@ exports.createSale = async (req, res) => {
     const { customer, customerName, customerPhone, items, discountAmount, paymentMode = 'cash', paidAmount, bankReference, notes, saleDate, saveCustomerRecord } = req.body;
     if (!MODES.includes(paymentMode)) throw httpError(400, 'Invalid payment mode.');
 
-    let custDoc = null;
-    if (customer) {
-      custDoc = await Customer.findOne({ _id: customer, ...branchFilter(req) });
-      if (!custDoc) throw httpError(404, 'Customer not found.');
-    }
-    const custName = custDoc?.name || (customerName || '').trim() || 'Walk-in Customer';
+    const check = async () => {
+      let custDoc = null;
+      if (customer) {
+        custDoc = await Customer.findOne({ _id: customer, ...branchFilter(req) });
+        if (!custDoc) throw httpError(404, 'Customer not found.');
+      }
+      const { lines, needed } = await buildItems(req, items);
+      const totals = buildTotals(lines, discountAmount);
 
-    const { lines, needed } = await buildItems(req, items);
-    const { subtotal, discount, total } = buildTotals(lines, discountAmount);
+      let paid = totals.total;
+      if (paymentMode === 'credit') paid = 0;
+      if (paymentMode === 'partial') {
+        paid = Number(paidAmount) || 0;
+        if (paid < 0 || paid > totals.total) throw httpError(400, 'Paid amount must be between 0 and the bill total.');
+      }
+      return { custDoc, lines, needed, ...totals, paid };
+    };
 
-    let paid = total;
-    if (paymentMode === 'credit') paid = 0;
-    if (paymentMode === 'partial') {
-      paid = Number(paidAmount) || 0;
-      if (paid < 0 || paid > total) throw httpError(400, 'Paid amount must be between 0 and the bill total.');
-    }
-
+    await check(); // a refused bill does not use up an invoice number
     const invoiceNumber = await nextNumber({ model: 'Sale', field: 'invoiceNumber', prefix: 'INV' });
-    const moves = [...needed].map(([id, qty]) => ({ inventoryId: id, change: -qty, reason: `Sale ${invoiceNumber}`, branchId: req.branchId, user: req.user?.username, alert: true }));
-    await moveStockAll(moves);
 
-    let sale;
-    try {
-      sale = await Sale.create({
-        invoiceNumber, customer: custDoc?._id || null, customerName: custName, customerPhone: customerPhone || custDoc?.phone || '',
-        items: lines, subtotal, discountAmount: discount, totalAmount: total, paidAmount: paid, paymentMode,
-        bankReference: bankReference || '', status: statusFor(total, paid),
-        payments: paid > 0 ? [{ amount: paid, mode: payMode(paymentMode), reference: bankReference || '', date: new Date() }] : [],
-        notes: notes || '', saleDate: saleDate ? new Date(saleDate) : new Date(), saveCustomerRecord: saveCustomerRecord || false,
-        branchId: req.branchId || null,
-      });
-    } catch (error) {
-      await moveStockAll(moves.map((m) => ({ ...m, change: -m.change, alert: false, reason: `Undo: ${m.reason}` })));
-      throw error;
-    }
+    const answer = await saveAll(async () => {
+      const { custDoc, lines, needed, subtotal, discount, total, paid } = await check();
+      const custName = custDoc?.name || (customerName || '').trim() || 'Walk-in Customer';
+      const moves = [...needed].map(([id, qty]) => ({ inventoryId: id, change: -qty, reason: `Sale ${invoiceNumber}`, branchId: req.branchId, user: req.user?.username, alert: true }));
+      await moveStockAll(moves);
 
-    await refreshCustomer(custDoc?._id);
-    const unpaid = total - paid;
-    if (custDoc && unpaid > 0) {
-      await Notification.create({ type: 'payment_due', category: 'payment_alert', title: 'Credit Sale Alert', message: `${custName} owes ₨${unpaid.toLocaleString()} from sale ${invoiceNumber}`, reference: sale._id, referenceModel: 'Sale', branchId: req.branchId || null });
-    }
-    await postCash({ type: 'sale', description: `Sale ${invoiceNumber} - ${custName}`, amount: cashIn(sale.payments), reference: invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      let sale;
+      try {
+        sale = await Sale.create({
+          invoiceNumber, customer: custDoc?._id || null, customerName: custName, customerPhone: customerPhone || custDoc?.phone || '',
+          items: lines, subtotal, discountAmount: discount, totalAmount: total, paidAmount: paid, paymentMode,
+          bankReference: bankReference || '', status: statusFor(total, paid),
+          payments: paid > 0 ? [{ amount: paid, mode: payMode(paymentMode), reference: bankReference || '', date: new Date() }] : [],
+          notes: notes || '', saleDate: saleDate ? new Date(saleDate) : new Date(), saveCustomerRecord: saveCustomerRecord || false,
+          branchId: req.branchId || null,
+        });
+      } catch (error) {
+        if (currentTransaction()) throw error; // the transaction puts the stock back
+        await moveStockAll(moves.map((m) => ({ ...m, change: -m.change, alert: false, reason: `Undo: ${m.reason}` })));
+        throw error;
+      }
 
-    res.status(201).json({ success: true, message: 'Sale created.', sale });
+      await refreshCustomer(custDoc?._id);
+      const unpaid = total - paid;
+      if (custDoc && unpaid > 0) {
+        await Notification.create({ type: 'payment_due', category: 'payment_alert', title: 'Credit Sale Alert', message: `${custName} owes ₨${unpaid.toLocaleString()} from sale ${invoiceNumber}`, reference: sale._id, referenceModel: 'Sale', branchId: req.branchId || null });
+      }
+      await postCash({ type: 'sale', description: `Sale ${invoiceNumber} - ${custName}`, amount: cashIn(sale.payments), reference: invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      return { success: true, message: 'Sale created.', sale };
+    }, { cash: req.branchId || null });
+
+    res.status(201).json(answer);
   } catch (e) { sendError(res, e); }
 };
 
@@ -150,74 +160,79 @@ exports.recordPayment = async (req, res) => {
   try {
     const { amount, mode = 'cash', reference, notes } = req.body;
     if (!(Number(amount) > 0)) throw httpError(400, 'Valid amount required.');
-    const sale = await findSale(req);
-    const remaining = round(sale.totalAmount - sale.paidAmount);
-    if (remaining <= 0) throw httpError(400, 'This bill is already paid.');
-    if (Number(amount) > remaining) throw httpError(400, `Only ₨${remaining.toLocaleString()} is due on this bill.`);
+    const answer = await saveAll(async () => {
+      const sale = await findSale(req);
+      const remaining = round(sale.totalAmount - sale.paidAmount);
+      if (remaining <= 0) throw httpError(400, 'This bill is already paid.');
+      if (Number(amount) > remaining) throw httpError(400, `Only ₨${remaining.toLocaleString()} is due on this bill.`);
 
-    const pay = round(Number(amount));
-    sale.paidAmount = round(sale.paidAmount + pay);
-    sale.payments.push({ amount: pay, mode, reference: reference || '', date: new Date(), notes: notes || '' });
-    sale.status = statusFor(sale.totalAmount, sale.paidAmount);
-    await sale.save();
+      const pay = round(Number(amount));
+      sale.paidAmount = round(sale.paidAmount + pay);
+      sale.payments.push({ amount: pay, mode, reference: reference || '', date: new Date(), notes: notes || '' });
+      sale.status = statusFor(sale.totalAmount, sale.paidAmount);
+      await sale.save();
 
-    await refreshCustomer(sale.customer);
-    if (mode === 'cash') {
-      await postCash({ type: 'collection', description: `Payment for ${sale.invoiceNumber}`, amount: pay, reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
-    }
-    res.json({ success: true, message: 'Payment recorded.', sale });
+      await refreshCustomer(sale.customer);
+      if (mode === 'cash') {
+        await postCash({ type: 'collection', description: `Payment for ${sale.invoiceNumber}`, amount: pay, reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      }
+      return { success: true, message: 'Payment recorded.', sale };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (e) { sendError(res, e); }
 };
 
 // ── UPDATE SALE ──
 exports.updateSale = async (req, res) => {
   try {
-    const sale = await findSale(req);
-    if (sale.returns.length) throw httpError(400, 'This bill has returned items, so it cannot be edited.');
-    const { customerName, customerPhone, items, discountAmount, paymentMode = sale.paymentMode, paidAmount, notes } = req.body;
-    if (!MODES.includes(paymentMode)) throw httpError(400, 'Invalid payment mode.');
+    const answer = await saveAll(async () => {
+      const sale = await findSale(req);
+      if (sale.returns.length) throw httpError(400, 'This bill has returned items, so it cannot be edited.');
+      const { customerName, customerPhone, items, discountAmount, paymentMode = sale.paymentMode, paidAmount, notes } = req.body;
+      if (!MODES.includes(paymentMode)) throw httpError(400, 'Invalid payment mode.');
 
-    const held = new Map();
-    for (const it of sale.items) held.set(it.inventory.toString(), (held.get(it.inventory.toString()) || 0) + it.quantity);
+      const held = new Map();
+      for (const it of sale.items) held.set(it.inventory.toString(), (held.get(it.inventory.toString()) || 0) + it.quantity);
 
-    // Everything is checked first, so a refused edit changes nothing
-    const { lines, needed } = await buildItems(req, items, held);
-    const { subtotal, discount, total } = buildTotals(lines, discountAmount);
+      // Everything is checked first, so a refused edit changes nothing
+      const { lines, needed } = await buildItems(req, items, held);
+      const { subtotal, discount, total } = buildTotals(lines, discountAmount);
 
-    let paid = total;
-    // Money collected later on an udhaar bill must not disappear when the bill is edited
-    if (paymentMode === 'credit') paid = sale.paymentMode === 'credit' ? Math.min(sale.paidAmount, total) : 0;
-    if (paymentMode === 'partial') {
-      paid = paidAmount === undefined ? Math.min(sale.paidAmount, total) : Number(paidAmount) || 0;
-      if (paid < 0 || paid > total) throw httpError(400, 'Paid amount must be between 0 and the bill total.');
-    }
+      let paid = total;
+      // Money collected later on an udhaar bill must not disappear when the bill is edited
+      if (paymentMode === 'credit') paid = sale.paymentMode === 'credit' ? Math.min(sale.paidAmount, total) : 0;
+      if (paymentMode === 'partial') {
+        paid = paidAmount === undefined ? Math.min(sale.paidAmount, total) : Number(paidAmount) || 0;
+        if (paid < 0 || paid > total) throw httpError(400, 'Paid amount must be between 0 and the bill total.');
+      }
 
-    const moves = [...new Set([...held.keys(), ...needed.keys()])]
-      .map((id) => ({ inventoryId: id, change: (held.get(id) || 0) - (needed.get(id) || 0), reason: `Edited sale ${sale.invoiceNumber}`, branchId: req.branchId, user: req.user?.username, alert: true }))
-      .filter((m) => m.change !== 0);
-    await moveStockAll(moves);
+      const moves = [...new Set([...held.keys(), ...needed.keys()])]
+        .map((id) => ({ inventoryId: id, change: (held.get(id) || 0) - (needed.get(id) || 0), reason: `Edited sale ${sale.invoiceNumber}`, branchId: req.branchId, user: req.user?.username, alert: true }))
+        .filter((m) => m.change !== 0);
+      await moveStockAll(moves);
 
-    const oldCash = cashHeld(sale);
-    const difference = round(paid - sale.paidAmount);
-    if (payMode(paymentMode) === payMode(sale.paymentMode)) {
-      if (difference) sale.payments.push({ amount: difference, mode: payMode(paymentMode), date: new Date(), notes: 'Bill edited' });
-    } else {
-      sale.payments = paid > 0 ? [{ amount: paid, mode: payMode(paymentMode), date: new Date(), notes: 'Bill edited' }] : [];
-    }
+      const oldCash = cashHeld(sale);
+      const difference = round(paid - sale.paidAmount);
+      if (payMode(paymentMode) === payMode(sale.paymentMode)) {
+        if (difference) sale.payments.push({ amount: difference, mode: payMode(paymentMode), date: new Date(), notes: 'Bill edited' });
+      } else {
+        sale.payments = paid > 0 ? [{ amount: paid, mode: payMode(paymentMode), date: new Date(), notes: 'Bill edited' }] : [];
+      }
 
-    // Keep the original cost of products that were already on the bill
-    const oldCost = new Map(sale.items.map((it) => [it.inventory.toString(), it.costPricePerUnit]));
-    sale.items = lines.map((l) => ({ ...l, costPricePerUnit: oldCost.get(l.inventory.toString()) ?? l.costPricePerUnit }));
-    sale.customerName = customerName || sale.customerName;
-    if (customerPhone !== undefined) sale.customerPhone = customerPhone;
-    if (notes !== undefined) sale.notes = notes;
-    Object.assign(sale, { subtotal, discountAmount: discount, totalAmount: total, paidAmount: paid, paymentMode, status: statusFor(total, paid) });
-    await sale.save();
+      // Keep the original cost of products that were already on the bill
+      const oldCost = new Map(sale.items.map((it) => [it.inventory.toString(), it.costPricePerUnit]));
+      sale.items = lines.map((l) => ({ ...l, costPricePerUnit: oldCost.get(l.inventory.toString()) ?? l.costPricePerUnit }));
+      sale.customerName = customerName || sale.customerName;
+      if (customerPhone !== undefined) sale.customerPhone = customerPhone;
+      if (notes !== undefined) sale.notes = notes;
+      Object.assign(sale, { subtotal, discountAmount: discount, totalAmount: total, paidAmount: paid, paymentMode, status: statusFor(total, paid) });
+      await sale.save();
 
-    await refreshCustomer(sale.customer);
-    await postCash({ type: 'adjustment', description: `Edited sale ${sale.invoiceNumber}`, amount: cashHeld(sale) - oldCash, reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
-
-    res.json({ success: true, message: 'Sale updated.', sale });
+      await refreshCustomer(sale.customer);
+      await postCash({ type: 'adjustment', description: `Edited sale ${sale.invoiceNumber}`, amount: cashHeld(sale) - oldCash, reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      return { success: true, message: 'Sale updated.', sale };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (e) { sendError(res, e); }
 };
 
@@ -230,6 +245,7 @@ async function keepCopy(sale, user) {
       { upsert: true, runValidators: true },
     );
   } catch (error) {
+    if (error.hasErrorLabel?.('TransientTransactionError')) throw error; // MongoDB will run the delete again
     console.error('Could not keep a copy of the bill:', error);
     throw httpError(500, 'Could not save a copy of this bill, so it was not deleted. Please try again.');
   }
@@ -237,22 +253,24 @@ async function keepCopy(sale, user) {
 
 exports.deleteSale = async (req, res) => {
   try {
-    const sale = await findSale(req);
-    await keepCopy(sale, req.user?.username);
-    // Remove the bill first, so clicking delete twice can never put the stock back twice
-    const removed = await Sale.findOneAndDelete({ _id: sale._id });
-    if (!removed) throw httpError(404, 'Sale not found.');
+    const answer = await saveAll(async () => {
+      const sale = await findSale(req);
+      await keepCopy(sale, req.user?.username);
+      // Remove the bill first, so clicking delete twice can never put the stock back twice
+      const removed = await Sale.findOneAndDelete({ _id: sale._id });
+      if (!removed) throw httpError(404, 'Sale not found.');
 
-    for (const it of sale.items) {
-      const back = it.quantity - (it.returnedQuantity || 0);
-      if (back > 0 && (await Inventory.exists({ _id: it.inventory }))) {
-        await moveStockAll([{ inventoryId: it.inventory, change: back, reason: `Deleted sale ${sale.invoiceNumber}`, branchId: req.branchId, user: req.user?.username }]);
+      for (const it of sale.items) {
+        const back = it.quantity - (it.returnedQuantity || 0);
+        if (back > 0 && (await Inventory.exists({ _id: it.inventory }))) {
+          await moveStockAll([{ inventoryId: it.inventory, change: back, reason: `Deleted sale ${sale.invoiceNumber}`, branchId: req.branchId, user: req.user?.username }]);
+        }
       }
-    }
-    await refreshCustomer(sale.customer);
-    await postCash({ type: 'adjustment', description: `Deleted sale ${sale.invoiceNumber}`, amount: -cashHeld(sale), reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
-
-    res.json({ success: true, message: 'Sale deleted.' });
+      await refreshCustomer(sale.customer);
+      await postCash({ type: 'adjustment', description: `Deleted sale ${sale.invoiceNumber}`, amount: -cashHeld(sale), reference: sale.invoiceNumber, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      return { success: true, message: 'Sale deleted.' };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (e) { sendError(res, e); }
 };
 
@@ -261,42 +279,45 @@ exports.createReturn = async (req, res) => {
   try {
     const { items, reason } = req.body;
     if (!Array.isArray(items) || !items.length) throw httpError(400, 'Return items required.');
-    const sale = await findSale(req);
+    const answer = await saveAll(async () => {
+      const sale = await findSale(req);
 
-    // The overall discount is shared across the lines, so give back only what was really charged
-    const share = sale.subtotal > 0 ? (sale.subtotal - sale.discountAmount) / sale.subtotal : 1;
-    const retItems = []; let totalReturn = 0;
-    for (const ri of items) {
-      const si = sale.items.find((i) => i.inventory.toString() === String(ri.inventory));
-      if (!si) throw httpError(400, 'Item is not on this bill.');
-      const qty = Number(ri.quantity);
-      const max = si.quantity - si.returnedQuantity;
-      if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${si.productName}.`);
-      const lineTotal = round(qty * (si.salePricePerUnit - si.discountPerUnit) * share);
-      totalReturn += lineTotal;
-      si.returnedQuantity += qty;
-      retItems.push({ inventory: si.inventory, productName: si.productName, quantity: qty, salePricePerUnit: si.salePricePerUnit, lineTotal });
-    }
-    totalReturn = Math.min(round(totalReturn), sale.totalAmount);
+      // The overall discount is shared across the lines, so give back only what was really charged
+      const share = sale.subtotal > 0 ? (sale.subtotal - sale.discountAmount) / sale.subtotal : 1;
+      const retItems = []; let totalReturn = 0;
+      for (const ri of items) {
+        const si = sale.items.find((i) => i.inventory.toString() === String(ri.inventory));
+        if (!si) throw httpError(400, 'Item is not on this bill.');
+        const qty = Number(ri.quantity);
+        const max = si.quantity - si.returnedQuantity;
+        if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${si.productName}.`);
+        const lineTotal = round(qty * (si.salePricePerUnit - si.discountPerUnit) * share);
+        totalReturn += lineTotal;
+        si.returnedQuantity += qty;
+        retItems.push({ inventory: si.inventory, productName: si.productName, quantity: qty, salePricePerUnit: si.salePricePerUnit, lineTotal });
+      }
+      totalReturn = Math.min(round(totalReturn), sale.totalAmount);
 
-    const retNum = `${sale.invoiceNumber}-R${String(sale.returns.length + 1).padStart(2, '0')}`;
-    sale.returns.push({ returnNumber: retNum, items: retItems, totalReturnAmount: totalReturn, reason: reason || '', returnedAt: new Date() });
+      const retNum = `${sale.invoiceNumber}-R${String(sale.returns.length + 1).padStart(2, '0')}`;
+      sale.returns.push({ returnNumber: retNum, items: retItems, totalReturnAmount: totalReturn, reason: reason || '', returnedAt: new Date() });
 
-    // The return first lowers what the customer owes. Anything more is money given back.
-    sale.totalAmount = round(sale.totalAmount - totalReturn);
-    const refund = round(Math.max(0, sale.paidAmount - sale.totalAmount));
-    if (refund > 0) {
-      sale.paidAmount = round(sale.paidAmount - refund);
-      sale.payments.push({ amount: -refund, mode: payMode(sale.paymentMode), date: new Date(), notes: `Refund ${retNum}` });
-    }
-    sale.status = sale.totalAmount <= 0 ? 'returned' : statusFor(sale.totalAmount, sale.paidAmount);
-    await sale.save();
+      // The return first lowers what the customer owes. Anything more is money given back.
+      sale.totalAmount = round(sale.totalAmount - totalReturn);
+      const refund = round(Math.max(0, sale.paidAmount - sale.totalAmount));
+      if (refund > 0) {
+        sale.paidAmount = round(sale.paidAmount - refund);
+        sale.payments.push({ amount: -refund, mode: payMode(sale.paymentMode), date: new Date(), notes: `Refund ${retNum}` });
+      }
+      sale.status = sale.totalAmount <= 0 ? 'returned' : statusFor(sale.totalAmount, sale.paidAmount);
+      await sale.save();
 
-    await moveStockAll(retItems.map((r) => ({ inventoryId: r.inventory, change: r.quantity, reason: `Return ${retNum}`, branchId: req.branchId, user: req.user?.username })));
-    await refreshCustomer(sale.customer);
-    if (payMode(sale.paymentMode) === 'cash') {
-      await postCash({ type: 'adjustment', description: `Refund for return ${retNum}`, amount: -refund, reference: retNum, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
-    }
-    res.json({ success: true, message: `Return ${retNum} recorded.`, sale });
+      await moveStockAll(retItems.map((r) => ({ inventoryId: r.inventory, change: r.quantity, reason: `Return ${retNum}`, branchId: req.branchId, user: req.user?.username })));
+      await refreshCustomer(sale.customer);
+      if (payMode(sale.paymentMode) === 'cash') {
+        await postCash({ type: 'adjustment', description: `Refund for return ${retNum}`, amount: -refund, reference: retNum, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      }
+      return { success: true, message: `Return ${retNum} recorded.`, sale };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (e) { sendError(res, e); }
 };

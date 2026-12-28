@@ -1,7 +1,8 @@
 const CashBook = require('../models/CashBook');
 const { businessDate } = require('../utils/dates');
+const { currentTransaction } = require('../utils/transaction');
 
-async function ensureToday(branchId) {
+async function openCashDay(branchId) {
   const date = businessDate();
   const key = { date, branchId: branchId || null };
   if (await CashBook.exists(key)) return key;
@@ -19,7 +20,10 @@ async function ensureToday(branchId) {
 async function postCash({ type, description, amount, reference = '', referenceModel, referenceId, branchId }) {
   const value = Math.round(Number(amount) * 100) / 100;
   if (!value) return;
-  const key = await ensureToday(branchId);
+  const transaction = currentTransaction();
+  // In a transaction the day is already open. Opening it here could cancel everything.
+  if (transaction && !transaction.cashDay) throw new Error('saveAll needs { cash: branchId } for an action that uses the cash book');
+  const key = transaction ? transaction.cashDay : await openCashDay(branchId);
   await CashBook.updateOne(key, {
     $push: {
       entries: {
@@ -35,4 +39,4 @@ async function postCash({ type, description, amount, reference = '', referenceMo
   });
 }
 
-module.exports = { postCash };
+module.exports = { openCashDay, postCash };

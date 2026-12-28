@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { checkTransactions } = require('../utils/transaction');
 
 const connectDatabase = async () => {
   try {
@@ -6,6 +7,7 @@ const connectDatabase = async () => {
     mongoose.set('strictQuery', false);
     const conn = await mongoose.connect(uri);
     console.log(`MongoDB Connected: ${conn.connection.name} @ ${conn.connection.host}`);
+    await checkTransactions();
 
     // ── Migration: drop old CashBook date-only unique index ──
     try {

@@ -6,6 +6,8 @@ const { postCash } = require('../services/cashbook.service');
 const { moveStockAll } = require('../services/stock.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
+const { nextNumber } = require('../utils/numbering');
+const { saveAll } = require('../utils/transaction');
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -25,86 +27,89 @@ exports.createPurchase = async (req, res) => {
       purchaseDate,
     } = req.body;
 
-    if (!company || !items || !items.length) {
-      return res.status(400).json({ success: false, message: 'Company and at least one item are required.' });
-    }
-
-    const companyDoc = await Company.findById(company);
-    if (!companyDoc) return res.status(404).json({ success: false, message: 'Company not found.' });
+    if (!company || !items || !items.length) throw httpError(400, 'Company and at least one item are required.');
 
     // Validate items and compute totals
-    const enrichedItems = [];
-    let totalAmount = 0;
+    const check = async () => {
+      const companyDoc = await Company.findById(company);
+      if (!companyDoc) throw httpError(404, 'Company not found.');
 
-    for (const item of items) {
-      const inv = await Inventory.findById(item.inventory);
-      if (!inv) {
-        return res.status(404).json({ success: false, message: `Inventory item not found: ${item.inventory}` });
+      const enrichedItems = [];
+      let totalAmount = 0;
+      for (const item of items) {
+        const inv = await Inventory.findById(item.inventory);
+        if (!inv) throw httpError(404, `Inventory item not found: ${item.inventory}`);
+        const qty = Number(item.quantity);
+        const price = Number(item.purchasePrice);
+        if (!(qty > 0) || !(price >= 0)) throw httpError(400, `Enter a valid quantity and price for ${inv.productName}.`);
+        const lineTotal = round(qty * price);
+        totalAmount += lineTotal;
+        enrichedItems.push({
+          inventory: inv._id,
+          productName: inv.productName,
+          quantity: qty,
+          unit: inv.unit,
+          purchasePrice: price,
+          totalPrice: lineTotal,
+          returnedQuantity: 0,
+        });
       }
-      const qty = Number(item.quantity);
-      const price = Number(item.purchasePrice);
-      if (!(qty > 0) || !(price >= 0)) throw httpError(400, `Enter a valid quantity and price for ${inv.productName}.`);
-      const lineTotal = round(qty * price);
-      totalAmount += lineTotal;
-      enrichedItems.push({
-        inventory: inv._id,
-        productName: inv.productName,
-        quantity: qty,
-        unit: inv.unit,
-        purchasePrice: price,
-        totalPrice: lineTotal,
-        returnedQuantity: 0,
-      });
-    }
 
-    const discount = Number(discountAmount) || 0;
-    if (discount < 0 || discount > totalAmount) throw httpError(400, 'Discount cannot be more than the bill.');
-    const netTotal = round(totalAmount - discount);
-    const paidAmount = paymentMode === 'credit' ? 0 : netTotal;
+      const discount = Number(discountAmount) || 0;
+      if (discount < 0 || discount > totalAmount) throw httpError(400, 'Discount cannot be more than the bill.');
+      return { companyDoc, enrichedItems, totalAmount, discount, netTotal: round(totalAmount - discount) };
+    };
 
-    // Build purchase record
-    const purchase = await Purchase.create({
-      company,
-      companyName: companyDoc.name,
-      items: enrichedItems,
-      totalAmount,
-      discountAmount: discount,
-      paidAmount,
-      paymentMode,
-      bankReference: bankReference || '',
-      notes: notes || '',
-      purchaseDate: purchaseDate ? new Date(purchaseDate) : new Date(),
-      status: paymentMode === 'credit' ? 'pending' : 'paid',
-      payments:
-        paymentMode !== 'credit'
-          ? [{ amount: netTotal, mode: paymentMode, reference: bankReference || '', date: new Date() }]
-          : [],
-      branchId: req.branchId || null,
-    });
+    await check(); // a refused purchase does not use up a number
+    const purchaseNumber = await nextNumber({ model: 'Purchase', field: 'purchaseNumber', prefix: 'PO' });
 
-    // If credit → create / update payable for company
-    if (paymentMode === 'credit') {
-      const payable = await Payable.create({
+    const answer = await saveAll(async () => {
+      const { companyDoc, enrichedItems, totalAmount, discount, netTotal } = await check();
+      const purchase = await Purchase.create({
+        purchaseNumber,
         company,
         companyName: companyDoc.name,
-        amount: netTotal,
-        paidAmount: 0,
-        description: `Purchase ${purchase.purchaseNumber}`,
-        status: 'pending',
+        items: enrichedItems,
+        totalAmount,
+        discountAmount: discount,
+        paidAmount: paymentMode === 'credit' ? 0 : netTotal,
+        paymentMode,
+        bankReference: bankReference || '',
+        notes: notes || '',
+        purchaseDate: purchaseDate ? new Date(purchaseDate) : new Date(),
+        status: paymentMode === 'credit' ? 'pending' : 'paid',
+        payments:
+          paymentMode !== 'credit'
+            ? [{ amount: netTotal, mode: paymentMode, reference: bankReference || '', date: new Date() }]
+            : [],
         branchId: req.branchId || null,
       });
-      purchase.payable = payable._id;
-      await purchase.save();
-    }
 
-    await moveStockAll(enrichedItems.map((item) => ({
-      inventoryId: item.inventory, change: item.quantity, reason: `Purchase ${purchase.purchaseNumber}`, branchId: req.branchId, user: req.user?.username,
-    })));
-    if (paymentMode === 'cash') {
-      await postCash({ type: 'purchase', description: `Purchase ${purchase.purchaseNumber} - ${companyDoc.name}`, amount: -netTotal, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
-    }
+      // If credit → create / update payable for company
+      if (paymentMode === 'credit') {
+        const payable = await Payable.create({
+          company,
+          companyName: companyDoc.name,
+          amount: netTotal,
+          paidAmount: 0,
+          description: `Purchase ${purchase.purchaseNumber}`,
+          status: 'pending',
+          branchId: req.branchId || null,
+        });
+        purchase.payable = payable._id;
+        await purchase.save();
+      }
 
-    res.status(201).json({ success: true, message: 'Purchase created successfully.', purchase });
+      await moveStockAll(enrichedItems.map((item) => ({
+        inventoryId: item.inventory, change: item.quantity, reason: `Purchase ${purchase.purchaseNumber}`, branchId: req.branchId, user: req.user?.username,
+      })));
+      if (paymentMode === 'cash') {
+        await postCash({ type: 'purchase', description: `Purchase ${purchase.purchaseNumber} - ${companyDoc.name}`, amount: -netTotal, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+      }
+      return { success: true, message: 'Purchase created successfully.', purchase };
+    }, { cash: req.branchId || null });
+
+    res.status(201).json(answer);
   } catch (error) {
     sendError(res, error);
   }
@@ -158,31 +163,34 @@ exports.recordPayment = async (req, res) => {
   try {
     const { amount, mode = 'cash', reference, notes } = req.body;
     if (!(Number(amount) > 0)) throw httpError(400, 'Valid payment amount is required.');
-    const purchase = await Purchase.findById(req.params.id);
-    if (!purchase) throw httpError(404, 'Purchase not found.');
+    const answer = await saveAll(async () => {
+      const purchase = await Purchase.findById(req.params.id);
+      if (!purchase) throw httpError(404, 'Purchase not found.');
 
-    const remaining = round(purchase.remainingAmount);
-    if (remaining <= 0) throw httpError(400, 'This purchase is already paid.');
-    if (Number(amount) > remaining) throw httpError(400, `Only ₨${remaining.toLocaleString()} is due on this purchase.`);
-    const payAmt = round(Number(amount));
+      const remaining = round(purchase.remainingAmount);
+      if (remaining <= 0) throw httpError(400, 'This purchase is already paid.');
+      if (Number(amount) > remaining) throw httpError(400, `Only ₨${remaining.toLocaleString()} is due on this purchase.`);
+      const payAmt = round(Number(amount));
 
-    purchase.paidAmount = round(purchase.paidAmount + payAmt);
-    purchase.payments.push({ amount: payAmt, mode, reference: reference || '', date: new Date(), notes: notes || '' });
-    purchase.status = purchase.remainingAmount <= 0 ? 'paid' : 'partial';
-    await purchase.save();
+      purchase.paidAmount = round(purchase.paidAmount + payAmt);
+      purchase.payments.push({ amount: payAmt, mode, reference: reference || '', date: new Date(), notes: notes || '' });
+      purchase.status = purchase.remainingAmount <= 0 ? 'paid' : 'partial';
+      await purchase.save();
 
-    if (purchase.payable) {
-      const payable = await Payable.findById(purchase.payable);
-      if (payable) {
-        payable.paidAmount = Math.min(payable.amount, round(payable.paidAmount + payAmt));
-        payable.status = payable.paidAmount >= payable.amount ? 'paid' : 'partial';
-        await payable.save();
+      if (purchase.payable) {
+        const payable = await Payable.findById(purchase.payable);
+        if (payable) {
+          payable.paidAmount = Math.min(payable.amount, round(payable.paidAmount + payAmt));
+          payable.status = payable.paidAmount >= payable.amount ? 'paid' : 'partial';
+          await payable.save();
+        }
       }
-    }
-    if (mode === 'cash') {
-      await postCash({ type: 'payment', description: `Payment to ${purchase.companyName} for ${purchase.purchaseNumber}`, amount: -payAmt, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
-    }
-    res.json({ success: true, message: 'Payment recorded.', purchase });
+      if (mode === 'cash') {
+        await postCash({ type: 'payment', description: `Payment to ${purchase.companyName} for ${purchase.purchaseNumber}`, amount: -payAmt, reference: purchase.purchaseNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+      }
+      return { success: true, message: 'Payment recorded.', purchase };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (error) {
     sendError(res, error);
   }
@@ -200,53 +208,56 @@ exports.createReturn = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Return items required.' });
     }
 
-    const purchase = await Purchase.findById(req.params.id);
-    if (!purchase) return res.status(404).json({ success: false, message: 'Purchase not found.' });
+    const answer = await saveAll(async () => {
+      const purchase = await Purchase.findById(req.params.id);
+      if (!purchase) throw httpError(404, 'Purchase not found.');
 
-    const share = purchase.totalAmount > 0 ? (purchase.totalAmount - purchase.discountAmount) / purchase.totalAmount : 1;
-    const returnItems = [];
-    let totalReturnAmount = 0;
-    for (const ri of items) {
-      const purchaseItem = purchase.items.find((pi) => pi.inventory.toString() === String(ri.inventory));
-      if (!purchaseItem) throw httpError(400, 'Item is not in this purchase.');
-      const qty = Number(ri.quantity);
-      const max = purchaseItem.quantity - purchaseItem.returnedQuantity;
-      if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${purchaseItem.productName}.`);
-      const totalPrice = round(qty * purchaseItem.purchasePrice * share);
-      totalReturnAmount += totalPrice;
-      purchaseItem.returnedQuantity += qty;
-      returnItems.push({ inventory: purchaseItem.inventory, productName: purchaseItem.productName, quantity: qty, purchasePrice: purchaseItem.purchasePrice, totalPrice });
-    }
-    totalReturnAmount = round(totalReturnAmount);
-    const returnNumber = `${purchase.purchaseNumber}-R${String(purchase.returns.length + 1).padStart(2, '0')}`;
-
-    // Fails here, before anything is saved, when the goods are no longer in stock
-    await moveStockAll(returnItems.map((r) => ({ inventoryId: r.inventory, change: -r.quantity, reason: `Return ${returnNumber}`, branchId: req.branchId, user: req.user?.username })));
-
-    purchase.returns.push({ returnNumber, items: returnItems, totalReturnAmount, reason: reason || '', adjustedFromPayable: !!purchase.payable, returnedAt: new Date() });
-    const net = round(purchase.totalAmount - purchase.discountAmount - purchase.returns.reduce((s, r) => s + r.totalReturnAmount, 0));
-    const refund = round(Math.max(0, purchase.paidAmount - net));
-    if (refund > 0) {
-      const mode = purchase.paymentMode === 'bank_transfer' ? 'bank_transfer' : 'cash';
-      purchase.paidAmount = round(purchase.paidAmount - refund);
-      purchase.payments.push({ amount: -refund, mode, date: new Date(), notes: `Refund ${returnNumber}` });
-      if (mode === 'cash') {
-        await postCash({ type: 'adjustment', description: `Refund from ${purchase.companyName} for ${returnNumber}`, amount: refund, reference: returnNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+      const share = purchase.totalAmount > 0 ? (purchase.totalAmount - purchase.discountAmount) / purchase.totalAmount : 1;
+      const returnItems = [];
+      let totalReturnAmount = 0;
+      for (const ri of items) {
+        const purchaseItem = purchase.items.find((pi) => pi.inventory.toString() === String(ri.inventory));
+        if (!purchaseItem) throw httpError(400, 'Item is not in this purchase.');
+        const qty = Number(ri.quantity);
+        const max = purchaseItem.quantity - purchaseItem.returnedQuantity;
+        if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${purchaseItem.productName}.`);
+        const totalPrice = round(qty * purchaseItem.purchasePrice * share);
+        totalReturnAmount += totalPrice;
+        purchaseItem.returnedQuantity += qty;
+        returnItems.push({ inventory: purchaseItem.inventory, productName: purchaseItem.productName, quantity: qty, purchasePrice: purchaseItem.purchasePrice, totalPrice });
       }
-    }
-    purchase.status = net <= 0 ? 'returned' : purchase.paidAmount >= net ? 'paid' : purchase.paidAmount > 0 ? 'partial' : 'pending';
+      totalReturnAmount = round(totalReturnAmount);
+      const returnNumber = `${purchase.purchaseNumber}-R${String(purchase.returns.length + 1).padStart(2, '0')}`;
 
-    if (purchase.payable) {
-      const payable = await Payable.findById(purchase.payable);
-      if (payable) {
-        payable.amount = Math.max(0, net);
-        payable.paidAmount = Math.min(payable.paidAmount, payable.amount);
-        payable.status = payable.paidAmount >= payable.amount ? 'paid' : payable.paidAmount > 0 ? 'partial' : 'pending';
-        await payable.save();
+      // Fails here, before anything is saved, when the goods are no longer in stock
+      await moveStockAll(returnItems.map((r) => ({ inventoryId: r.inventory, change: -r.quantity, reason: `Return ${returnNumber}`, branchId: req.branchId, user: req.user?.username })));
+
+      purchase.returns.push({ returnNumber, items: returnItems, totalReturnAmount, reason: reason || '', adjustedFromPayable: !!purchase.payable, returnedAt: new Date() });
+      const net = round(purchase.totalAmount - purchase.discountAmount - purchase.returns.reduce((s, r) => s + r.totalReturnAmount, 0));
+      const refund = round(Math.max(0, purchase.paidAmount - net));
+      if (refund > 0) {
+        const mode = purchase.paymentMode === 'bank_transfer' ? 'bank_transfer' : 'cash';
+        purchase.paidAmount = round(purchase.paidAmount - refund);
+        purchase.payments.push({ amount: -refund, mode, date: new Date(), notes: `Refund ${returnNumber}` });
+        if (mode === 'cash') {
+          await postCash({ type: 'adjustment', description: `Refund from ${purchase.companyName} for ${returnNumber}`, amount: refund, reference: returnNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+        }
       }
-    }
-    await purchase.save();
-    res.json({ success: true, message: `Return ${returnNumber} recorded.`, purchase });
+      purchase.status = net <= 0 ? 'returned' : purchase.paidAmount >= net ? 'paid' : purchase.paidAmount > 0 ? 'partial' : 'pending';
+
+      if (purchase.payable) {
+        const payable = await Payable.findById(purchase.payable);
+        if (payable) {
+          payable.amount = Math.max(0, net);
+          payable.paidAmount = Math.min(payable.paidAmount, payable.amount);
+          payable.status = payable.paidAmount >= payable.amount ? 'paid' : payable.paidAmount > 0 ? 'partial' : 'pending';
+          await payable.save();
+        }
+      }
+      await purchase.save();
+      return { success: true, message: `Return ${returnNumber} recorded.`, purchase };
+    }, { cash: req.branchId || null });
+    res.json(answer);
   } catch (error) {
     sendError(res, error);
   }

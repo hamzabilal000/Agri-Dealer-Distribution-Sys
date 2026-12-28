@@ -2,6 +2,7 @@ const Inventory = require('../models/Inventory');
 const StockLog = require('../models/StockLog');
 const Notification = require('../models/Notification');
 const { httpError } = require('../utils/httpError');
+const { currentTransaction } = require('../utils/transaction');
 
 const isExpired = (item) => Boolean(item.expiryDate) && new Date(item.expiryDate) < new Date();
 
@@ -53,7 +54,8 @@ async function moveStock({ inventoryId, change, reason, branchId, type, user, al
   return item;
 }
 
-// Several moves that must all work. If one fails, the ones already done are put back.
+// Several moves that must all work. If one fails, the transaction cancels the others.
+// Without a transaction (a normal local MongoDB) the ones already done are put back by hand.
 async function moveStockAll(moves) {
   const done = [];
   try {
@@ -62,6 +64,7 @@ async function moveStockAll(moves) {
       done.push(move);
     }
   } catch (error) {
+    if (currentTransaction()) throw error;
     for (const move of done.reverse()) {
       await moveStock({ ...move, change: -move.change, type: undefined, alert: false, reason: `Undo: ${move.reason}` });
     }
