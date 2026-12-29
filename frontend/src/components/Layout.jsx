@@ -1,7 +1,7 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { Suspense, useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal, HiOutlineX, HiChevronDoubleLeft, HiChevronDoubleRight } from 'react-icons/hi'
+import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineSwitchHorizontal, HiOutlineX, HiChevronLeft } from 'react-icons/hi'
 import api from '../services/api.js'
 import PageLoading from './PageLoading.jsx'
 import { usePhoneTables } from '../utils/usePhoneTables.js'
@@ -54,8 +54,9 @@ const phoneBar = [
 ]
 
 // The small menu shows only the icons. It is for computers; on a phone the menu is hidden anyway.
+// Every icon stands 32px from the left in both sizes, so only the words come and go. See .menu-* in index.css.
 const SMALL = 'smallMenu'
-const savedSmall = () => { try { return localStorage.getItem(SMALL) === '1' } catch { return false } }
+const savedSmall = () => { try { return localStorage.getItem(SMALL) } catch { return null } }
 
 export default function Layout() {
   const { user, logout } = useAuth()
@@ -63,10 +64,9 @@ export default function Layout() {
   const { pathname } = useLocation()
   const chatPage = pathname === '/ai-prediction' // the chat fills the screen, so no footer there
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [small, setSmall] = useState(savedSmall)
+  const [small, setSmall] = useState(() => savedSmall() === '1')
+  const [newButton, setNewButton] = useState(() => savedSmall() === null) // never pressed here yet: it shows itself
   const [unread, setUnread] = useState(0)
-  const words = small ? 'lg:hidden' : '' // everything that is not an icon
-  const middle = small ? 'lg:justify-center lg:px-0' : ''
 
   const mainRef = useRef(null)
   usePhoneTables(mainRef)
@@ -74,6 +74,7 @@ export default function Layout() {
 
   const toggleSmall = () => {
     setSmall(!small)
+    setNewButton(false)
     try { localStorage.setItem(SMALL, small ? '0' : '1') } catch { /* storage is blocked: it works until the next refresh */ }
   }
 
@@ -95,10 +96,16 @@ export default function Layout() {
   return (
     <div className="flex h-dvh overflow-hidden bg-gv-bg">
       {/* Sidebar */}
-      <aside id="menu" className={`fixed inset-y-0 left-0 z-50 w-60 flex-shrink-0 bg-gv-primary transform transition-[transform,width] duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-auto ${small ? 'lg:w-16' : ''} ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex flex-col h-full">
+      <aside id="menu" className={`fixed inset-y-0 left-0 z-50 w-60 flex-shrink-0 bg-gv-primary transform transition-[transform,width] duration-300 ease-in-out lg:translate-x-0 lg:relative lg:inset-auto ${small ? 'menu-small lg:w-16' : ''} ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        {/* The round button on the edge, only on a computer */}
+        <button type="button" onClick={toggleSmall} aria-controls="menu" aria-expanded={!small} aria-label={small ? 'Show the full menu' : 'Make the menu small'}
+          className={`menu-button hidden lg:flex ${newButton ? 'menu-button-new' : ''}`}>
+          <HiChevronLeft className="w-[18px] h-[18px]" />
+          <span aria-hidden="true" className="menu-button-name">{small ? 'Open menu' : 'Close menu'}</span>
+        </button>
+        <div className="flex flex-col h-full overflow-hidden">
           {/* Brand */}
-          <div className={`px-4 py-3.5 ${small ? 'lg:px-3.5' : ''}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="px-3.5 py-3.5" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
               <div style={{
                 width: '36px', height: '36px', borderRadius: '10px', flexShrink: 0,
@@ -107,7 +114,7 @@ export default function Layout() {
               }}>
                 <span style={{ fontSize: '18px' }}>🌿</span>
               </div>
-              <div className={words}>
+              <div className="menu-word">
                 <h1 style={{ color: 'white', fontWeight: '800', fontSize: '13px', lineHeight: '1.2', whiteSpace: 'nowrap' }}>Vehari Zarai Corp.</h1>
                 <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: '10px', fontFamily: 'serif', direction: 'rtl' }}>وہاڑی زرعی کارپوریشن</p>
               </div>
@@ -118,9 +125,9 @@ export default function Layout() {
               <button
                 onClick={() => navigate('/select-branch')}
                 title={small ? `Branch: ${branch.name}` : undefined}
-                className={small ? 'lg:justify-center' : ''}
+                aria-label={`Branch: ${branch.name}`}
                 style={{
-                  width: '100%', padding: '8px 10px', borderRadius: '8px',
+                  width: '100%', padding: '8px 9px', overflow: 'hidden', borderRadius: '8px',
                   background: 'rgba(34,167,107,0.15)', border: '1px solid rgba(34,167,107,0.2)',
                   display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer',
                   transition: 'all 0.2s',
@@ -129,32 +136,25 @@ export default function Layout() {
                 onMouseLeave={e => e.currentTarget.style.background = 'rgba(34,167,107,0.15)'}
               >
                 <span style={{ fontSize: '14px' }}>🏢</span>
-                <span className={words} style={{ flex: 1, textAlign: 'left', fontSize: '11px', fontWeight: '600', color: '#22a76b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span className="menu-word" style={{ flex: 1, minWidth: 0, textAlign: 'left', fontSize: '11px', fontWeight: '600', color: '#22a76b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {branch.name}
                 </span>
-                <HiOutlineSwitchHorizontal className={words} style={{ width: '12px', height: '12px', color: 'rgba(34,167,107,0.6)', flexShrink: 0 }} />
+                <HiOutlineSwitchHorizontal className="menu-word" style={{ width: '12px', height: '12px', color: 'rgba(34,167,107,0.6)', flexShrink: 0 }} />
               </button>
             )}
           </div>
 
-          {/* Small menu, only on a computer */}
-          <button type="button" onClick={toggleSmall} aria-controls="menu" aria-expanded={!small} aria-label={small ? 'Show the full menu' : 'Make the menu small'} title={small ? 'Show the full menu' : undefined}
-            className={`hidden lg:flex items-center gap-2.5 mx-2 mt-2 px-3 py-2 rounded-lg text-xs font-semibold text-white/70 bg-white/5 hover:bg-white/15 hover:text-white ${middle}`}>
-            {small ? <HiChevronDoubleRight className="w-4 h-4 flex-shrink-0" /> : <HiChevronDoubleLeft className="w-4 h-4 flex-shrink-0" />}
-            <span className={`whitespace-nowrap ${words}`}>Make menu small</span>
-          </button>
-
           {/* Nav */}
-          <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto scrollbar-thin">
+          <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto overflow-x-hidden scrollbar-thin">
             {navGroups.map((group, gi) => (
               <div key={gi} className={group.title ? 'mt-3' : ''}>
-                {group.title && <p className={`px-3 py-1.5 text-[9px] font-bold text-white/30 tracking-[0.15em] uppercase ${words}`}>{group.title}</p>}
+                {group.title && <p className="menu-title px-4 py-1.5 text-[9px] font-bold text-white/30 tracking-[0.15em] uppercase"><span className="menu-word">{group.title}</span></p>}
                 {group.items.map(({ to, icon: Icon, label, end }) => (
                   <NavLink key={to} to={to} end={end} onClick={() => setSidebarOpen(false)} title={small ? label : undefined}
-                    className={({ isActive }) => `relative ${middle} flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${isActive ? 'bg-white/15 text-white shadow-sm' : 'text-white/60 hover:bg-white/8 hover:text-white'}`}>
+                    className={({ isActive }) => `relative flex items-center gap-2.5 px-4 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${isActive ? 'bg-white/15 text-white shadow-sm' : 'text-white/60 hover:bg-white/8 hover:text-white'}`}>
                     <Icon className="w-4 h-4 flex-shrink-0" />
-                    <span className={words}>{label}</span>
-                    {label === 'Alerts' && unread > 0 && <span className={`ml-auto bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full ${small ? 'lg:absolute lg:-top-0.5 lg:right-0.5' : ''}`}>{unread}</span>}
+                    <span className="menu-word">{label}</span>
+                    {label === 'Alerts' && unread > 0 && <span className={`ml-auto bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full ${small ? 'lg:absolute lg:-top-0.5 lg:left-7' : ''}`}>{unread}</span>}
                   </NavLink>
                 ))}
               </div>
@@ -162,15 +162,15 @@ export default function Layout() {
           </nav>
 
           {/* User */}
-          <div className="p-3 border-t border-white/10">
-            <NavLink to="/settings" onClick={() => setSidebarOpen(false)} title={small ? 'My account' : undefined} className={`${middle} flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-white/8 transition-colors`}>
+          <div className="p-2 border-t border-white/10">
+            <NavLink to="/settings" onClick={() => setSidebarOpen(false)} title={small ? 'My account' : undefined} className="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-white/8 transition-colors">
               <div className="w-8 h-8 flex-shrink-0 rounded-full bg-gv-accent/30 flex items-center justify-center"><span className="text-white font-bold text-xs">{user?.username?.[0]?.toUpperCase() || 'H'}</span></div>
-              <div className={`flex-1 min-w-0 ${words}`}><p className="text-white text-xs font-semibold truncate">Haider</p><p className="text-white/40 text-[10px] truncate">@{user?.username || 'haider'}</p></div>
+              <div className="menu-word flex-1 min-w-0"><p className="text-white text-xs font-semibold truncate">Haider</p><p className="text-white/40 text-[10px] truncate">@{user?.username || 'haider'}</p></div>
             </NavLink>
-            <button onClick={handleLogout} title={small ? 'Logout' : undefined} className={`${middle} flex items-center gap-2.5 w-full px-3 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold`}>
-              <HiOutlineLogout className="w-4 h-4" /><span className={words}>Logout</span>
+            <button onClick={handleLogout} title={small ? 'Logout' : undefined} className="flex items-center gap-2.5 w-full px-4 py-2 mt-1 rounded-lg text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors text-xs font-semibold">
+              <HiOutlineLogout className="w-4 h-4 flex-shrink-0" /><span className="menu-word">Logout</span>
             </button>
-            <div className={words} style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
+            <div className="menu-word" style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
               <p style={{ fontSize: '9px', color: 'rgba(255,255,255,0.18)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
                 Product of <a href="https://hamzabilal-dev.vercel.app/" target="_blank" rel="noopener noreferrer" style={{ color: 'rgba(34,167,107,0.7)', fontWeight: '700', letterSpacing: '0.05em', textDecoration: 'none' }}>Hamza Bilal</a>
               </p>
