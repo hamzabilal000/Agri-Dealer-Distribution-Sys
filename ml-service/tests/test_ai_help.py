@@ -611,7 +611,8 @@ def test_tela_with_a_name_or_on_wheat_needs_no_question():
 
 
 def test_list_of_questions_gets_what_it_needs(monkeypatch):
-    assert ask("kpas pe sfed mkhi")["log"] == {"answered": True, "photo": "", "word": ""}
+    from version import VERSION
+    assert ask("kpas pe sfed mkhi")["log"] == {"result": "answered", "answered": True, "photo": "", "word": "", "settled": "", "version": VERSION}
     assert ask("qwrt zxcv")["log"]["answered"] is False
     # A word it does not know is the most useful one for the owner to see
     log = ask("makki mein zurgoo hai")["log"]
@@ -627,3 +628,76 @@ def test_list_of_questions_gets_what_it_needs(monkeypatch):
     monkeypatch.setattr(photo, "ask_gemini", lambda *a: PhotoCheck(subject="farm_crop", clear=True, crop="Cotton", problem="Whitefly", confidence=0.95))
     said = ask("", image=picture())["log"]["photo"]
     assert said.startswith("Gemini: farm_crop, Cotton, Whitefly 95%. Photo model: Cotton, ") and said.endswith("Result: problem")
+
+
+# ── The result of each turn. What Gemini WRITES is the same everywhere here, so only what happened can decide. ──
+SAME_WORDS = "Main sirf dukaan aur fasal ke kaam mein madad karta hoon?"
+GUESS = {"crop": "Maize", "problem": "Fall Armyworm"}
+RESULTS = [  # message, the tools Gemini calls, result, word
+    ("kapas pe safed makhi hai", [("recommend_treatment", {"crop": "Cotton", "problem": "Whitefly"})], "answered", ""),
+    ("کپاس پر سفید مکھی ہے", [("recommend_treatment", {"crop": "Cotton", "problem": "Whitefly"})], "answered", ""),
+    ("cotton has whitefly", [("recommend_treatment", {"crop": "Cotton", "problem": "Whitefly"})], "answered", ""),
+    ("aaj ki sale", [("show_today", {})], "answered", ""),
+    ("2 Polo ka bill", [("prepare_bill", {"items": [{"product": "Polo", "quantity": 2}]})], "answered", ""),
+    ("salam bhai", [], "answered", ""), ("سلام", [], "answered", ""), ("hello", [], "answered", ""),
+    ("makki mein zurgoo hai", [("recommend_treatment", GUESS)], "guessed", "zurgoo"),
+    ("مکئی میں زرگو ہے", [("recommend_treatment", GUESS)], "guessed", "زرگو"),
+    ("maize has zurgoo", [("recommend_treatment", GUESS)], "guessed", "zurgoo"),
+    ("meri fasal kharab hai", [("ask_which_crop", {})], "asked", ""),
+    ("میری فصل خراب ہے", [("ask_which_crop", {})], "asked", ""),
+    ("my crop is bad", [("ask_which_crop", {})], "asked", ""),
+    ("kapas par shayad safed makhi hai", [("recommend_treatment", {"crop": "Cotton", "problem": "Whitefly"})], "asked", ""),
+    ("Polo ka bill", [("prepare_bill", {"items": [{"product": "Polo"}]})], "asked", ""),
+    ("Polo ki price badlo", [("prepare_product_change", {"product": "Polo", "change": "price"})], "asked", ""),
+    ("Ali ko 5 Polo do", [], "asked", ""),  # about the shop, but Gemini only talked
+    ("test qwrt zxcv", [], "refused", ""), ("ٹیسٹ قوطش زغفص", [], "refused", ""), ("what is the capital of france", [], "refused", ""), ("cricket ka score batao", [], "refused", ""),
+    ("makki mein zurgoo hai", [("ask_which_problem", {"crop": "Maize"})], "no_answer", "zurgoo"),
+    ("مکئی میں زرگو ہے", [("ask_which_problem", {"crop": "Maize"})], "no_answer", "زرگو"),
+    ("maize has zurgoo", [("ask_which_problem", {"crop": "Maize"})], "no_answer", "zurgoo"),
+]
+
+
+@pytest.mark.parametrize("text, calls, result, word", RESULTS)
+def test_result_comes_from_what_happened(text, calls, result, word, gemini):
+    gemini(*[tool(name, **args) for name, args in calls], AIMessage(SAME_WORDS))
+    answer = ask(text)
+    assert answer["mode"] == "smart" and (answer["log"]["result"], answer["log"]["word"]) == (result, word)
+    assert answer["log"]["answered"] == (result not in ("no_answer", "refused"))
+
+
+def test_result_without_gemini():
+    for text, result in (("kapas pe safed makhi hai", "answered"), ("aaj ki sale", "answered"), ("salam", "answered"), ("meri fasal kharab hai", "asked"), ("2 polo aur 1 bechna", "answered"),
+                         ("makki mein zurgoo hai", "no_answer"), ("qwrt zxcv", "no_answer"), ("مکئی میں زرگو ہے", "no_answer")):
+        assert ask(text)["log"]["result"] == result, text
+    assert ask("", image="data:image/png;base64,AAAA")["log"]["result"] == "no_answer"
+
+
+def test_yes_or_no_to_a_guess_is_written_down(gemini):
+    for text, yes, no in (("makki mein zurgoo hai", "Haan, yehi hai", "Nahi"), ("مکئی میں زرگو ہے", "ہاں، یہی ہے", "نہیں"), ("maize has zurgoo", "Yes, this", "No")):
+        gemini(tool("recommend_treatment", **GUESS), AIMessage("ok"))
+        first = ask(text)
+        assert first["log"]["settled"] == ""
+        assert (ask(yes, first["state"], quick=True)["log"]["settled"], ask(no, first["state"], quick=True)["log"]["settled"]) == ("yes", "no")
+
+
+def test_failed_try_does_not_decide_the_result(gemini, monkeypatch):
+    monkeypatch.setattr(agent, "model_names", lambda: ["one", "two"])
+    gemini(tool("show_today"), TimeoutError("slow"), AIMessage("Paris."))
+    assert ask("what is the capital of france")["log"]["result"] == "refused"
+    monkeypatch.setattr(agent, "basic_turn", lambda *a: 1 / 0)  # the list may never cost the user his answer
+    gemini(AIMessage("Paris."))
+    assert ask("what is the capital of france")["reply"] == "Paris."
+
+
+def test_health_shows_the_version(monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    import app as service
+    import version
+    assert TestClient(service.app).get("/health").json()["version"] == version.VERSION
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "06e025678918be9dadbc")
+    assert importlib.reload(version).VERSION.endswith("-06e0256")
+    monkeypatch.delenv("RENDER_GIT_COMMIT")
+    assert "-" not in importlib.reload(version).VERSION

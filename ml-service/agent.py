@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Literal
@@ -23,6 +24,7 @@ from language import (CROPS, EVERYDAY_NAMES, PROBLEMS, clean, detect_language, f
                       similar)
 from shop import Shop
 from texts import label
+from version import VERSION
 
 log = logging.getLogger("ai-help")
 TIME_LIMIT = 45  # seconds for one turn. The backend stops waiting after 60.
@@ -125,6 +127,7 @@ def smart_tools(shop: Shop, message: str = "") -> list[Any]:
         def run(*args: Any, **kwargs: Any) -> str:
             before.update(cards=len(shop.cards), actions=len(shop.actions))
             text = fn(*args, **kwargs)
+            shop.tools.append(shop.spoken.get(text, ""))
             facts = [{k: v for k, v in c.items() if k not in ("lang", "sign", "brief", "how", "others")} for c in shop.cards[before["cards"]:]]
             for card in facts:
                 if card["type"] == "khata":
@@ -269,7 +272,7 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
         if left < 8:
             break
         # A failed try must not leave half a bill on the screen
-        shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.not_changed, shop.state = [], [], [], "", "", "", dict(start_state)
+        shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.not_changed, shop.tools, shop.not_known, shop.state = [], [], [], "", "", "", [], "", dict(start_state)
         try:
             graph = create_react_agent(make_llm(name, min(20, left)), smart_tools(shop, message))
             for step in graph.stream({"messages": messages}, {"recursion_limit": 10}, stream_mode="values"):
@@ -291,10 +294,11 @@ def smart_turn(message: str, shop: Shop, history: list[dict[str, str]], started:
                 log.warning("Reply named a medicine that no tool returned; replaced")
                 return shop.say("treat_ok", **last_card(shop)) if last_card(shop) else shop.ask_crop()
             if isinstance(final, AIMessage) and answer:
+                shop.own_words = False
                 return answer
         except Exception as exc:
             log.warning("Gemini model %s failed: %s: %s", name, type(exc).__name__, str(exc)[:200])
-    shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.not_changed, shop.state = [], [], [], "", "", "", dict(start_state)
+    shop.cards, shop.actions, shop.chips, shop.asked, shop.treated, shop.not_changed, shop.tools, shop.not_known, shop.state = [], [], [], "", "", "", [], "", dict(start_state)
     return None
 
 
@@ -600,22 +604,64 @@ def run_turn(message: str, shop: Shop, history: list[dict[str, str]], image: str
         if quick:
             reply = basic_turn(message, shop)
             if reply != shop.say("unclear"):
-                return finish(shop, reply, "quick")
-            shop.cards, shop.actions, shop.chips, shop.asked = [], [], [], ""
+                return finish(shop, reply, "quick", message)
+            shop.cards, shop.actions, shop.chips, shop.asked, shop.not_known = [], [], [], "", ""
         reply, mode = (smart_turn(message, shop, history, started), "smart") if api_key() else (None, "basic")
         if reply is None:
             reply, mode = basic_turn(message, shop), "basic"
-    return finish(shop, reply, mode)
+    return finish(shop, reply, mode, message)
 
 
-NO_ANSWER = ("unclear", "unknown_problem", "bad_photo", "broken_photo")
+# ── What happened, for the shop's own list of questions ──
+NO_ANSWER = ("unclear", "unknown_problem", "bad_photo", "broken_photo", "ask_unknown")
+NOT_OURS = ("not_plant", "other_plant")
+QUESTIONS = ("ask_", "which_", "check")  # how the keys of our own questions start
+ALSO_QUESTIONS = ("credit_needs_customer", "price_for_which_bill")
+_POLITE = ("salam", "assalam", "hello", "shukriya", "shukria", "thanks", "thank", "theek", "ok", "acha", "bye", "hafiz", "سلام", "شکریہ", "ٹھیک", "اچھا", "حافظ")
 
 
-def finish(shop: Shop, reply: str, mode: str) -> dict[str, Any]:
-    word = shop.not_known if shop.not_known and shop.not_known in reply else ""
+def is_question(key: str) -> bool:
+    return key.startswith(QUESTIONS) or key in ALSO_QUESTIONS
+
+
+def result_of(message: str, shop: Shop) -> str:
+    """answered, asked, guessed, refused or no_answer. Decided from cards, buttons and tools, never from what Gemini wrote."""
+    check = next((c for c in shop.cards if c["type"] == "check"), None)
+    if check:
+        return "guessed" if check["word"] else "asked"
+    if shop.cards or shop.actions:
+        return "answered"
+    key = shop.tools[-1] if shop.tools else ""
+    if key in NO_ANSWER:
+        return "no_answer"
+    if key in NOT_OURS:
+        return "refused"
+    if is_question(key) or (shop.chips and key != "help"):
+        return "asked"
+    if shop.tools:
+        return "answered"
+    # Gemini only talked: no tool, no card, no button. Facts of the shop and medicines always need a tool, so this
+    # is a question of its own, a polite word, or "I only help with shop and crop work". Our own rules say which one.
+    if has(clean(message).split(), *_POLITE) and len(message.split()) <= 5:
+        return "answered"
+    copy = Shop(lang=shop.lang, inventory=shop.inventory, customers=shop.customers, state=deepcopy(shop.state), heard=deepcopy(shop.heard), said=list(shop.said))
+    known = copy.spoken.get(basic_turn(message, copy), "")
+    return "refused" if known in ("", "unclear") or (known == "ask_unknown" and not shop.heard.crop) else "asked"
+
+
+def finish(shop: Shop, reply: str, mode: str, message: str = "") -> dict[str, Any]:
+    if shop.own_words:
+        shop.tools = [shop.spoken.get(reply, "")]
+    try:
+        result = result_of(message, shop)
+    except Exception as exc:  # the list may never cost the user his answer
+        log.warning("No result for the list of questions: %s: %s", type(exc).__name__, exc)
+        result = "answered"
+    guess = next((c["word"] for c in shop.cards if c["type"] == "check"), "")
     return {
         "reply": reply, "lang": shop.lang, "cards": shop.cards, "actions": shop.actions, "chips": shop.chips,
         "state": shop.state, "mode": mode, "learned": shop.learned,
         # Only for the shop's own list of questions. The backend takes it out before the screen gets the answer.
-        "log": {"answered": not word and reply not in [shop.say(k) for k in NO_ANSWER], "photo": shop.photo_said, "word": word},
+        "log": {"result": result, "answered": result not in ("no_answer", "refused"), "word": guess or (shop.not_known if result == "no_answer" else ""),
+                "settled": shop.settled, "photo": shop.photo_said, "version": VERSION},
     }

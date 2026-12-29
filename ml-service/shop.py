@@ -68,7 +68,12 @@ class Shop:
     not_changed: str = ""                                      # said when a price for one customer did not become a shop price
     treated: str = ""                                          # our own sentence for the medicine card
     photo_said: str = ""                                        # what the photo models said, only for the shop's own list of questions
-    not_known: str = ""                                         # a word we do not know, only for the shop's own list of questions
+    # What happened in this turn, only for the shop's own list of questions
+    spoken: dict[str, str] = field(default_factory=dict)       # our own sentences: text -> key in texts.py
+    tools: list[str] = field(default_factory=list)             # what each tool answered: the key of our sentence
+    own_words: bool = True                                     # False when Gemini wrote the reply itself
+    not_known: str = ""                                        # a word we do not know and asked about
+    settled: str = ""                                          # the user's answer to our guess: yes or no
     learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
     cards: list[dict[str, Any]] = field(default_factory=list)
@@ -76,7 +81,9 @@ class Shop:
     chips: list[dict[str, str]] = field(default_factory=list)
 
     def say(self, key: str, **values: object) -> str:
-        return say(key, self.lang, **values)
+        text = say(key, self.lang, **values)
+        self.spoken[text] = key
+        return text
 
     def chip(self, text: str, send: str | None = None) -> None:
         if len(self.chips) < 8 and text not in [c["label"] for c in self.chips]:
@@ -222,6 +229,7 @@ class Shop:
         pending = self.state.get("pending") or {}
         crop, problem = str(pending.get("crop") or ""), str(pending.get("problem") or "")
         self.state["pending"] = None
+        self.settled = "yes" if yes else "no"
         if not crop or not problem:
             return self.ask_crop()
         return self.treatment(crop, problem) if yes else self.ask_problem(crop)

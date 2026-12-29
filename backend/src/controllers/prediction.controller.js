@@ -1,7 +1,7 @@
 const { pipeline } = require('node:stream/promises');
 const mongoose = require('mongoose');
 const { requestInfo, requestAgentChat } = require('../services/ml.service');
-const { csv, listQuery, markWrong, saveTurn } = require('../services/aichat.service');
+const { csv, listQuery, markGuess, markWrong, saveTurn } = require('../services/aichat.service');
 const { dayStart, dayEnd } = require('../utils/dates');
 const { httpError, sendError } = require('../utils/httpError');
 const Inventory = require('../models/Inventory');
@@ -103,8 +103,11 @@ exports.agentChat = async (req, res) => {
         { upsert: true }
       );
     }
+    // The next message may be "Haan" or "Nahi". The screen sends the state back, so it can carry the number of this row.
+    if (log?.result === 'guessed') reply.state = { ...reply.state, guess: turn.id };
     res.json({ ...reply, turnId: turn.id });
     await save({ answer }); // after the answer, so the owner never waits for it
+    if (log?.settled && state?.guess) await markGuess(state.guess, log.settled === 'yes');
   } catch (error) {
     sendError(res, error);
     await save({ error: error.message });

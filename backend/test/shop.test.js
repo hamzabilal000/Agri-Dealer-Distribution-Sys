@@ -847,6 +847,74 @@ test('every question and answer is saved, and the answer never depends on it', a
   }
 });
 
+test('the list knows the result of each turn, the unknown word, and Haan or Nahi', async () => {
+  let reply = null;
+  let sent = null;
+  const ai = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent = JSON.parse(body); res.writeHead(reply ? 200 : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify(reply || {})); });
+  });
+  await new Promise((resolve) => { ai.listen(PORT + 1, '127.0.0.1', resolve); });
+  const { db } = mongoose.connection;
+  const branch = (await call('POST', '/branches', { name: 'Result branch', code: 'RES' })).branch._id;
+  const base = { success: true, reply: 'Same words?', lang: 'roman', cards: [], actions: [], chips: [], state: {} };
+  const say = async (message, log, extra = {}, state = {}) => {
+    reply = log === null ? null : { ...base, ...extra, log };
+    const answer = await call('POST', '/predict/agent-chat', { message, state }, branch);
+    await eventually(async () => assert.equal(await rows('ai_chats', { question: message, branchId: oid(branch) }), 1));
+    return answer;
+  };
+  const one = (question) => db.collection('ai_chats').findOne({ question, branchId: oid(branch) });
+  const list = async (query = '') => (await call('GET', `/predict/chats?${query}`, undefined, branch)).chats;
+  const guess = { state: { waiting: 'confirm', pending: { crop: 'Maize', problem: 'Fall Armyworm' } }, cards: [{ type: 'check', word: 'zurgoo' }], chips: [{ label: 'Haan' }, { label: 'Nahi' }] };
+  try {
+    await say('a answered', { result: 'answered', answered: true, version: '3.1.0-abc1234' });
+    await say('b asked', { result: 'asked', answered: true });
+    await say('c refused', { result: 'refused', answered: false });
+    await say('d no answer', { result: 'no_answer', answered: false, word: 'jhooti' });
+    await say('e error', null);
+    const first = await say('f guessed', { result: 'guessed', answered: true, word: 'zurgoo' }, guess);
+    const second = await say('g guessed', { result: 'guessed', answered: true, word: 'زرگو' }, guess);
+    await say('h guessed', { result: 'guessed', answered: true, word: 'tokka' }, guess);
+    assert.equal(first.state.guess, first.turnId);
+    assert.deepEqual([(await one('f guessed')).word, (await one('f guessed')).guessRight, (await one('f guessed')).problem], ['zurgoo', null, 'Fall Armyworm']);
+    // The next message settles it. A second tap on the old card changes nothing.
+    await say('Haan', { result: 'answered', answered: true, settled: 'yes' }, {}, first.state);
+    assert.equal(sent.state.guess, first.turnId);
+    await eventually(async () => assert.equal((await one('f guessed')).guessRight, true));
+    await say('Nahi', { result: 'asked', answered: true, settled: 'no' }, {}, second.state);
+    await eventually(async () => assert.equal((await one('g guessed')).guessRight, false));
+    await say('Nahi again', { result: 'asked', answered: true, settled: 'no' }, {}, first.state);
+    await say('Nahi bad', { result: 'asked', answered: true, settled: 'no' }, {}, { guess: { $ne: null } });
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    assert.deepEqual([(await one('f guessed')).guessRight, (await one('h guessed')).guessRight], [true, null]);
+
+    // Rows from before this version, and an AI service that is not updated yet
+    await db.collection('ai_chats').insertMany([
+      { question: 'old good', reply: 'x', answered: true, error: '' }, { question: 'old no answer', reply: 'x', answered: false, error: '' }, { question: 'old error', reply: '', answered: false, error: 'broken' },
+    ].map((r, i) => ({ ...r, branchId: oid(branch), createdAt: new Date(Date.now() - 1000 * (i + 60)), chatId: '', lang: '', photo: false, photoSaid: '', crop: '', problem: '', medicine: '', askedBack: '', seconds: 1, wrong: false, cards: [] })));
+    await say('older service', { answered: false, photo: '', word: 'zurgoo' });
+    assert.deepEqual([(await one('older service')).result, (await one('older service')).word], ['no_answer', 'zurgoo']);
+
+    const names = async (query) => (await list(query)).map((c) => c.question).sort();
+    assert.deepEqual(await names('filter=guessed'), ['f guessed', 'g guessed', 'h guessed']);
+    assert.deepEqual(await names('filter=noanswer'), ['c refused', 'd no answer', 'old no answer', 'older service']);
+    assert.deepEqual(await names('filter=error'), ['e error', 'old error']);
+    assert.equal((await list()).length, 16);
+    assert.deepEqual(await names('search=jhooti'), ['d no answer']);
+
+    const res = await fetch(`${API}/predict/chats/file`, { headers: { authorization: `Bearer ${token}`, 'x-branch-id': branch } });
+    const [head, ...body] = (await res.text()).trim().split('\r\n').map((l) => l.replace(/^\uFEFF/, '').slice(1, -1).split(/","|",|,"/));
+    const table = Object.fromEntries(body.map((cells) => [cells[head.indexOf('Question')], ['Result', 'Unknown word', 'Guess was right', 'AI version'].map((name) => cells[cells.length - head.length + head.indexOf(name)])]));
+    assert.deepEqual([table['a answered'], table['b asked'], table['c refused'], table['d no answer'], table['e error'], table['f guessed'], table['g guessed'], table['h guessed']],
+      [['answered', '', '', '3.1.0-abc1234'], ['asked', '', '', ''], ['refused', '', '', ''], ['no_answer', 'jhooti', '', ''], ['error', '', '', ''], ['guessed', 'zurgoo', 'yes', ''], ['guessed', 'زرگو', 'no', ''], ['guessed', 'tokka', '', '']]);
+    assert.deepEqual([table['old good'][0], table['old no answer'][0], table['old error'][0]], ['', 'no_answer', 'error']);
+  } finally {
+    ai.close();
+  }
+});
+
 test('text that looks like a formula is never run by Excel', async () => {
   const { csv } = require('../src/services/aichat.service');
   const AiChat = require('../src/models/AiChat');
