@@ -575,4 +575,11 @@ nav a.active::before {
 @media print {
   aside, header, nav { display: none !important; }
   main { padding: 0 !important; }
+
+  /* An open bill is printed alone and in full, without the page behind it */
+  body:has(.gv-bill) { overflow: visible !important; }
+  body:has(.gv-bill) #root { display: none !important; }
+  .gv-modal-overlay:has(.gv-bill), .gv-modal-overlay:has(.gv-bill) * { animation: none !important; }
+  .gv-modal-overlay:has(.gv-bill) { position: static !important; display: block !important; padding: 0 !important; background: none !important; backdrop-filter: none !important; }
+  .gv-modal-overlay:has(.gv-bill) .gv-modal-panel { max-width: none !important; max-height: none !important; overflow: visible !important; margin: 0 !important; box-shadow: none !important; }
 }

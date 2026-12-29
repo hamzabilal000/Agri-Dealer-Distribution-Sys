@@ -6,6 +6,7 @@ const DeletedRecord = require('../models/DeletedRecord');
 const { postCash } = require('../services/cashbook.service');
 const { moveStockAll, isExpired } = require('../services/stock.service');
 const { refreshCustomer } = require('../services/customer.service');
+const { saleReturn, sameAsShown, saveBill } = require('../services/return.service');
 const { nextNumber } = require('../utils/numbering');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
@@ -276,48 +277,26 @@ exports.deleteSale = async (req, res) => {
 };
 
 // ── SALE RETURN ──
+// What the return will do, for the box. Nothing is saved.
+exports.previewReturn = async (req, res) => {
+  try {
+    const { effect } = await saleReturn(await findSale(req), req.body);
+    res.json({ success: true, effect });
+  } catch (e) { sendError(res, e); }
+};
+
 exports.createReturn = async (req, res) => {
   try {
-    const { items, reason } = req.body;
-    if (!Array.isArray(items) || !items.length) throw httpError(400, 'Return items required.');
     const answer = await saveAll(async () => {
       const sale = await findSale(req);
+      const { number, stock, effect } = await saleReturn(sale, req.body);
+      sameAsShown(req.body.shown, effect);
+      await saveBill(sale);
 
-      // The overall discount is shared across the lines, so give back only what was really charged
-      const share = sale.subtotal > 0 ? (sale.subtotal - sale.discountAmount) / sale.subtotal : 1;
-      const retItems = []; let totalReturn = 0;
-      for (const ri of items) {
-        const si = sale.items.find((i) => i.inventory.toString() === String(ri.inventory));
-        if (!si) throw httpError(400, 'Item is not on this bill.');
-        const qty = Number(ri.quantity);
-        const max = si.quantity - si.returnedQuantity;
-        if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${si.productName}.`);
-        const lineTotal = round(qty * (si.salePricePerUnit - si.discountPerUnit) * share);
-        totalReturn += lineTotal;
-        si.returnedQuantity += qty;
-        retItems.push({ inventory: si.inventory, productName: si.productName, quantity: qty, salePricePerUnit: si.salePricePerUnit, lineTotal });
-      }
-      totalReturn = Math.min(round(totalReturn), sale.totalAmount);
-
-      const retNum = `${sale.invoiceNumber}-R${String(sale.returns.length + 1).padStart(2, '0')}`;
-      sale.returns.push({ returnNumber: retNum, items: retItems, totalReturnAmount: totalReturn, reason: reason || '', returnedAt: new Date() });
-
-      // The return first lowers what the customer owes. Anything more is money given back.
-      sale.totalAmount = round(sale.totalAmount - totalReturn);
-      const refund = round(Math.max(0, sale.paidAmount - sale.totalAmount));
-      if (refund > 0) {
-        sale.paidAmount = round(sale.paidAmount - refund);
-        sale.payments.push({ amount: -refund, mode: payMode(sale.paymentMode), date: new Date(), notes: `Refund ${retNum}` });
-      }
-      sale.status = sale.totalAmount <= 0 ? 'returned' : statusFor(sale.totalAmount, sale.paidAmount);
-      await sale.save();
-
-      await moveStockAll(retItems.map((r) => ({ inventoryId: r.inventory, change: r.quantity, reason: `Return ${retNum}`, branchId: req.branchId, user: req.user?.username })));
+      await moveStockAll(stock.map((s) => ({ inventoryId: s.inventoryId, change: s.change, reason: `Return ${number}`, branchId: req.branchId, user: req.user?.username })));
       await refreshCustomer(sale.customer);
-      if (payMode(sale.paymentMode) === 'cash') {
-        await postCash({ type: 'adjustment', description: `Refund for return ${retNum}`, amount: -refund, reference: retNum, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
-      }
-      return { success: true, message: `Return ${retNum} recorded.`, sale };
+      await postCash({ type: 'adjustment', description: `Refund for return ${number}`, amount: -effect.cash, reference: number, referenceModel: 'Sale', referenceId: sale._id, branchId: req.branchId });
+      return { success: true, message: `Return ${number} recorded.`, sale, effect };
     }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
   } catch (e) { await sendErrorOnce(req, res, e); }

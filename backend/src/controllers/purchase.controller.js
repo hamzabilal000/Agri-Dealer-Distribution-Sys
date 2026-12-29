@@ -7,7 +7,8 @@ const { moveStockAll } = require('../services/stock.service');
 const { httpError, sendError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/text');
 const { nextNumber } = require('../utils/numbering');
-const { saveAll } = require('../utils/transaction');
+const { purchaseReturn, sameAsShown, saveBill } = require('../services/return.service');
+const { currentTransaction, saveAll } = require('../utils/transaction');
 const { sendErrorOnce } = require('../utils/savedRequest');
 
 const round = (n) => Math.round(n * 100) / 100;
@@ -203,48 +204,22 @@ exports.recordPayment = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 exports.createReturn = async (req, res) => {
   try {
-    const { items, reason } = req.body;
-    // items: [{ inventory, quantity }]
-    if (!items || !items.length) {
-      return res.status(400).json({ success: false, message: 'Return items required.' });
-    }
-
     const answer = await saveAll(async () => {
       const purchase = await Purchase.findById(req.params.id);
       if (!purchase) throw httpError(404, 'Purchase not found.');
-
-      const share = purchase.totalAmount > 0 ? (purchase.totalAmount - purchase.discountAmount) / purchase.totalAmount : 1;
-      const returnItems = [];
-      let totalReturnAmount = 0;
-      for (const ri of items) {
-        const purchaseItem = purchase.items.find((pi) => pi.inventory.toString() === String(ri.inventory));
-        if (!purchaseItem) throw httpError(400, 'Item is not in this purchase.');
-        const qty = Number(ri.quantity);
-        const max = purchaseItem.quantity - purchaseItem.returnedQuantity;
-        if (!(qty > 0) || qty > max) throw httpError(400, `You can return up to ${max} of ${purchaseItem.productName}.`);
-        const totalPrice = round(qty * purchaseItem.purchasePrice * share);
-        totalReturnAmount += totalPrice;
-        purchaseItem.returnedQuantity += qty;
-        returnItems.push({ inventory: purchaseItem.inventory, productName: purchaseItem.productName, quantity: qty, purchasePrice: purchaseItem.purchasePrice, totalPrice });
-      }
-      totalReturnAmount = round(totalReturnAmount);
-      const returnNumber = `${purchase.purchaseNumber}-R${String(purchase.returns.length + 1).padStart(2, '0')}`;
+      const { number, net, stock, effect } = await purchaseReturn(purchase, req.body);
+      sameAsShown(req.body.shown, effect);
 
       // Fails here, before anything is saved, when the goods are no longer in stock
-      await moveStockAll(returnItems.map((r) => ({ inventoryId: r.inventory, change: -r.quantity, reason: `Return ${returnNumber}`, branchId: req.branchId, user: req.user?.username })));
-
-      purchase.returns.push({ returnNumber, items: returnItems, totalReturnAmount, reason: reason || '', adjustedFromPayable: !!purchase.payable, returnedAt: new Date() });
-      const net = round(purchase.totalAmount - purchase.discountAmount - purchase.returns.reduce((s, r) => s + r.totalReturnAmount, 0));
-      const refund = round(Math.max(0, purchase.paidAmount - net));
-      if (refund > 0) {
-        const mode = purchase.paymentMode === 'bank_transfer' ? 'bank_transfer' : 'cash';
-        purchase.paidAmount = round(purchase.paidAmount - refund);
-        purchase.payments.push({ amount: -refund, mode, date: new Date(), notes: `Refund ${returnNumber}` });
-        if (mode === 'cash') {
-          await postCash({ type: 'adjustment', description: `Refund from ${purchase.companyName} for ${returnNumber}`, amount: refund, reference: returnNumber, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
-        }
+      const moves = stock.map((s) => ({ inventoryId: s.inventoryId, change: s.change, reason: `Return ${number}`, branchId: req.branchId, user: req.user?.username }));
+      await moveStockAll(moves);
+      try {
+        await saveBill(purchase);
+      } catch (error) {
+        if (currentTransaction()) throw error; // the transaction puts the stock back
+        await moveStockAll(moves.map((m) => ({ ...m, change: -m.change, reason: `Undo: ${m.reason}` })));
+        throw error;
       }
-      purchase.status = net <= 0 ? 'returned' : purchase.paidAmount >= net ? 'paid' : purchase.paidAmount > 0 ? 'partial' : 'pending';
 
       if (purchase.payable) {
         const payable = await Payable.findById(purchase.payable);
@@ -255,12 +230,27 @@ exports.createReturn = async (req, res) => {
           await payable.save();
         }
       }
-      await purchase.save();
-      return { success: true, message: `Return ${returnNumber} recorded.`, purchase };
+      await postCash({ type: 'adjustment', description: `Refund from ${purchase.companyName} for ${number}`, amount: effect.cash, reference: number, referenceModel: 'Purchase', referenceId: purchase._id, branchId: req.branchId });
+      return { success: true, message: `Return ${number} recorded.`, purchase, effect };
     }, { cash: req.branchId || null, once: req.form });
     res.json(answer);
   } catch (error) {
     await sendErrorOnce(req, res, error);
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// @desc   What a purchase return will do, for the box. Nothing is saved.
+// @route  POST /api/purchases/:id/return/preview
+// ─────────────────────────────────────────────────────────────────────────────
+exports.previewReturn = async (req, res) => {
+  try {
+    const purchase = await Purchase.findById(req.params.id);
+    if (!purchase) throw httpError(404, 'Purchase not found.');
+    const { effect } = await purchaseReturn(purchase, req.body);
+    res.json({ success: true, effect });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 

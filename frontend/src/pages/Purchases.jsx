@@ -7,7 +7,9 @@ import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import SaleLines from '../components/SaleLines.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
-import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye } from 'react-icons/hi'
+import ReturnModal, { OldReturns } from '../components/ReturnModal.jsx'
+import { hasSomethingToReturn, purchaseDue, returnedValue } from '../utils/returns.js'
+import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye, HiOutlinePrinter } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -23,6 +25,7 @@ export default function Purchases() {
   const find = useDebounced(search)
   const [showNew, setShowNew] = useState(false)
   const [viewPO, setViewPO] = useState(null)
+  const [returnOf, setReturnOf] = useState(null)
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
 
@@ -88,12 +91,13 @@ export default function Purchases() {
       : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="bg-gv-bg/50"><tr>{['PO #','Company','Items','Total','Paid','Due','Status','Date','Actions'].map(h => <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gv-muted uppercase">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-gv-border">{list.map(p => (
-          <tr key={p._id} className="hover:bg-gv-bg/30"><td className="px-4 py-3 font-bold text-gv-primary">{p.purchaseNumber}</td><td className="px-4 py-3 font-semibold">{p.companyName}</td><td className="px-4 py-3">{p.items?.length||0}</td><td className="px-4 py-3 font-bold">{fmt(p.totalAmount)}</td><td className="px-4 py-3 text-emerald-600">{fmt(p.paidAmount)}</td><td className="px-4 py-3 text-red-600 font-semibold">{fmt((p.totalAmount||0)-(p.discountAmount||0)-(p.paidAmount||0))}</td>
+          <tr key={p._id} className="hover:bg-gv-bg/30"><td className="px-4 py-3 font-bold text-gv-primary">{p.purchaseNumber}</td><td className="px-4 py-3 font-semibold">{p.companyName}</td><td className="px-4 py-3">{p.items?.length||0}</td><td className="px-4 py-3 font-bold">{fmt(p.totalAmount)}</td><td className="px-4 py-3 text-emerald-600">{fmt(p.paidAmount)}</td><td className="px-4 py-3 text-red-600 font-semibold">{fmt(purchaseDue(p))}</td>
             <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(p.status)}`}>{p.status?.toUpperCase()}</span></td>
             <td className="px-4 py-3 text-xs text-gv-muted">{showDate(p.purchaseDate)}</td>
             <td className="px-4 py-3"><div className="flex gap-0.5">
               <button onClick={async () => { const { data } = await api.get(`/purchases/${p._id}`); setViewPO(data.purchase) }} title="View" className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlineEye className="w-4 h-4" /></button>
               {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmt('') }} title="Pay" className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
+              {hasSomethingToReturn(p) && <button onClick={() => setReturnOf(p)} className="px-2 py-1 rounded-lg hover:bg-gv-bg text-gv-primary text-xs font-bold">Return</button>}
             </div></td></tr>))}</tbody>
       </table></div></div>}
 
@@ -116,19 +120,22 @@ export default function Purchases() {
       {/* View PO */}
       <Modal open={!!viewPO} onClose={() => setViewPO(null)} size="lg">
         {viewPO && <>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">{viewPO.purchaseNumber}</h2><button onClick={() => setViewPO(null)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div>
-        <div className="p-6 space-y-4">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">{viewPO.purchaseNumber}</h2><div className="flex items-center gap-1 print:hidden"><button onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gv-border text-sm font-semibold hover:bg-gv-bg"><HiOutlinePrinter className="w-4 h-4" />Print</button><button onClick={() => setViewPO(null)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div></div>
+        <div className="gv-bill p-6 space-y-4">
           <div className="grid grid-cols-2 gap-4 text-sm"><div><span className="text-gv-muted">Company:</span> <span className="font-bold">{viewPO.companyName}</span></div><div><span className="text-gv-muted">Status:</span> <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(viewPO.status)}`}>{viewPO.status?.toUpperCase()}</span></div></div>
-          <table className="w-full text-sm"><thead><tr className="bg-gv-bg/50">{['Product','Qty','Price/Unit','Total'].map(h => <th key={h} className="px-3 py-2 text-left text-xs font-semibold text-gv-muted">{h}</th>)}</tr></thead><tbody className="divide-y divide-gv-border">{viewPO.items?.map((it, i) => <tr key={i}><td className="px-3 py-2 font-semibold">{it.productName}</td><td className="px-3 py-2">{it.quantity}</td><td className="px-3 py-2">{fmt(it.purchasePrice)}</td><td className="px-3 py-2 font-bold">{fmt(it.totalPrice)}</td></tr>)}</tbody></table>
-          <div className="flex justify-between text-sm font-bold border-t border-gv-border pt-3"><span>Total: {fmt(viewPO.totalAmount)}</span><span className="text-emerald-600">Paid: {fmt(viewPO.paidAmount)}</span></div>
+          <table className="w-full text-sm"><thead><tr className="bg-gv-bg/50">{['Product','Qty','Price/Unit','Total'].map(h => <th key={h} className="px-3 py-2 text-left text-xs font-semibold text-gv-muted">{h}</th>)}</tr></thead><tbody className="divide-y divide-gv-border">{viewPO.items?.map((it, i) => <tr key={i}><td className="px-3 py-2 font-semibold">{it.productName}</td><td className="px-3 py-2">{it.quantity}{it.returnedQuantity > 0 && <span className="block text-xs text-gv-muted">{it.returnedQuantity} returned</span>}</td><td className="px-3 py-2">{fmt(it.purchasePrice)}</td><td className="px-3 py-2 font-bold">{fmt(it.totalPrice)}</td></tr>)}</tbody></table>
+          <OldReturns bill={viewPO} />
+          <div className="flex flex-wrap justify-between gap-x-4 text-sm font-bold border-t border-gv-border pt-3"><span>Total: {fmt(viewPO.totalAmount)}</span>{viewPO.returns?.length > 0 && <>{viewPO.discountAmount > 0 && <span>Discount: {fmt(viewPO.discountAmount)}</span>}<span>Returned: {fmt(returnedValue(viewPO))}</span></>}<span className="text-emerald-600">Paid: {fmt(viewPO.paidAmount)}</span>{viewPO.returns?.length > 0 && <span className="text-red-600">Due: {fmt(purchaseDue(viewPO))}</span>}</div>
         </div>
         </>}
       </Modal>
 
+      <ReturnModal kind="purchase" bill={returnOf} onClose={() => setReturnOf(null)} onSaved={(purchase) => { setReturnOf(null); setViewPO(purchase); fetchPurchases() }} />
+
       {/* Pay Modal */}
       <Modal open={!!payModal} onClose={() => setPayModal(null)} size="sm">
         {payModal && <>
-        <div className="px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">Record Payment</h2><p className="text-sm text-gv-muted">{payModal.purchaseNumber} · Due: <span className="font-bold text-red-600">{fmt((payModal.totalAmount||0)-(payModal.discountAmount||0)-(payModal.paidAmount||0))}</span></p></div>
+        <div className="px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">Record Payment</h2><p className="text-sm text-gv-muted">{payModal.purchaseNumber} · Due: <span className="font-bold text-red-600">{fmt(purchaseDue(payModal))}</span></p></div>
         <div className="p-6 space-y-4"><div><label className="block text-xs font-semibold mb-1.5">Amount ₨</label><input type="number" min="0" value={payAmt} onChange={e => setPayAmt(e.target.value)} className={inp} autoFocus /></div>
           <div className="flex justify-end gap-3"><button onClick={() => setPayModal(null)} className="px-5 py-2.5 rounded-lg border border-gv-border text-sm font-semibold">Cancel</button><button onClick={handlePay} className="px-6 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Pay</button></div>
         </div>
