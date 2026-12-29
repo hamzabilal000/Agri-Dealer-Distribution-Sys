@@ -1,14 +1,21 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useDebounced } from '../utils/useDebounced.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
+import PickOne from '../components/PickOne.jsx'
+import SaleLines from '../components/SaleLines.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
 import { billEffects } from '../utils/deleteInfo.js'
 import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
+const SALE_FIELDS = [{ key: 'quantity', label: 'Qty', min: 1 }, { key: 'salePricePerUnit', label: 'Price/Unit' }, { key: 'discountPerUnit', label: 'Disc/Unit', placeholder: '0' }]
+const saleLine = (it) => (Number(it.quantity)||0) * ((Number(it.salePricePerUnit)||0) - (Number(it.discountPerUnit)||0))
 
 export default function Sales() {
   const [sales, setSales] = useState([])
@@ -16,6 +23,7 @@ export default function Sales() {
   const [inventory, setInventory] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const find = useDebounced(search)
   const [statusFilter, setStatusFilter] = useState('')
   const [showNew, setShowNew] = useState(false)
   const [viewSale, setViewSale] = useState(null)
@@ -36,9 +44,9 @@ export default function Sales() {
   const [deleteConfirm, setDeleteConfirm] = useState(null)
 
   const fetchSales = useCallback(async () => {
-    try { const { data } = await api.get('/sales', { params: { search, status: statusFilter } }); setSales(data.sales) }
+    try { const { data } = await api.get('/sales', { params: { search: find, status: statusFilter } }); setSales(data.sales) }
     catch { toast.error('Failed to load') } finally { setLoading(false) }
-  }, [search, statusFilter])
+  }, [find, statusFilter])
 
   useEffect(() => {
     api.get('/customers/names').then(r => setCustomers(r.data.customers)).catch(() => {})
@@ -51,10 +59,12 @@ export default function Sales() {
     if (field === 'inventory' && val) { const inv = inventory.find(i => i._id === val); if (inv) updated[idx].salePricePerUnit = inv.salePricePerUnit || inv.salePrice || '' }
     setItems(updated)
   }
+  const customerList = customers.map(c => ({ value: c._id, label: c.name, note: [c.phone, c.outstandingBalance > 0 && `Owes ${fmt(c.outstandingBalance)}`].filter(Boolean).join(' · ') }))
+  const pickCustomer = (id) => { setCustomer(id); const c = customers.find(c => c._id === id); if (c) setCustName(c.name) }
   const addItem = () => setItems([...items, { inventory: '', quantity: '', salePricePerUnit: '', discountPerUnit: '' }])
   const removeItem = (i) => setItems(items.filter((_, idx) => idx !== i))
 
-  const subtotal = items.reduce((s, it) => { const q = Number(it.quantity)||0; const p = Number(it.salePricePerUnit)||0; const d = Number(it.discountPerUnit)||0; return s + q*(p-d) }, 0)
+  const subtotal = items.reduce((s, it) => s + saleLine(it), 0)
   const totalDisc = Number(discount) || 0
   const grandTotal = subtotal - totalDisc
 
@@ -125,7 +135,7 @@ export default function Sales() {
         <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm"><option value="">All Status</option><option value="paid">Paid</option><option value="credit">Credit</option><option value="partial">Partial</option></select>
       </div>
 
-      {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+      {loading ? <ListLoading />
       : sales.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No sales found.</p></div>
       : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="bg-gv-bg/50"><tr>{['Invoice', 'Customer', 'Items', 'Total', 'Paid', 'Due', 'Status', 'Date', 'Actions'].map(h => <th key={h} className="text-left px-4 py-3 font-semibold text-gv-muted text-xs uppercase tracking-wider">{h}</th>)}</tr></thead>
@@ -138,11 +148,11 @@ export default function Sales() {
             <td className="px-4 py-3 text-emerald-600 font-semibold">{fmt(s.paidAmount)}</td>
             <td className="px-4 py-3 text-red-600 font-semibold">{fmt((s.totalAmount||0) - (s.paidAmount||0))}</td>
             <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(s.status)}`}>{s.status?.toUpperCase()}</span></td>
-            <td className="px-4 py-3 text-xs text-gv-muted">{s.saleDate ? new Date(s.saleDate).toLocaleDateString() : '—'}</td>
+            <td className="px-4 py-3 text-xs text-gv-muted">{showDate(s.saleDate)}</td>
             <td className="px-4 py-3"><div className="flex items-center gap-0.5">
               <button onClick={() => setViewSale(s)} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600" title="View"><HiOutlineEye className="w-4 h-4" /></button>
               <button onClick={() => openEdit(s)} className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600" title="Edit"><HiOutlinePencil className="w-4 h-4" /></button>
-              {(s.status === 'credit' || s.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(s); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
+              {(s.status === 'credit' || s.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(s); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Collect"><HiOutlineCash className="w-4 h-4" /></button>}
               <button onClick={() => setDeleteConfirm(s)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500" title="Delete"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>
           </tr>))}</tbody>
@@ -155,24 +165,12 @@ export default function Sales() {
           <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-4">
             <p className="text-xs font-bold text-blue-700 uppercase tracking-wider mb-3">👤 Customer</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div><label className="block text-xs font-semibold mb-1.5">Select Customer</label><select value={customer} onChange={e => { setCustomer(e.target.value); const c = customers.find(c => c._id === e.target.value); if (c) setCustName(c.name) }} className={inp}><option value="">Walk-in / New</option>{customers.map(c => <option key={c._id} value={c._id}>{c.name} {c.outstandingBalance > 0 ? `(Owes ${fmt(c.outstandingBalance)})` : ''}</option>)}</select></div>
+              <div><label className="block text-xs font-semibold mb-1.5">Select Customer</label><PickOne options={customerList} value={customer} onChange={pickCustomer} clearLabel="Walk-in / New" empty="Walk-in / New" label="Select customer" className={inp} /></div>
               <div><label className="block text-xs font-semibold mb-1.5">Name</label><input value={custName} onChange={e => setCustName(e.target.value)} className={inp} placeholder="Customer name" /></div>
               <div><label className="block text-xs font-semibold mb-1.5">Phone</label><input value={custPhone} onChange={e => setCustPhone(e.target.value)} className={inp} placeholder="Optional" /></div>
             </div>
           </div>
-          <div>
-            <div className="flex items-center justify-between mb-3"><p className="text-xs font-bold text-gv-primary uppercase tracking-wider">📦 Products</p><button type="button" onClick={addItem} className="text-xs font-semibold text-gv-accent hover:underline">+ Add Product</button></div>
-            <div className="space-y-3">{items.map((it, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 items-end bg-gv-bg/30 rounded-lg p-3 border border-gv-border">
-                <div className="col-span-4"><label className="block text-[10px] font-semibold mb-1">Product</label><select value={it.inventory} onChange={e => handleItemChange(i, 'inventory', e.target.value)} className={inp + " !text-xs"}><option value="">Select</option>{inventory.map(inv => <option key={inv._id} value={inv._id}>{inv.productName}{inv.packagingSize ? ` (${inv.packagingSize})` : ''} — {inv.quantity} {inv.unit}</option>)}</select></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Qty</label><input type="number" min="1" value={it.quantity} onChange={e => handleItemChange(i, 'quantity', e.target.value)} className={inp + " !text-xs"} /></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Price/Unit</label><input type="number" min="0" value={it.salePricePerUnit} onChange={e => handleItemChange(i, 'salePricePerUnit', e.target.value)} className={inp + " !text-xs"} /></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Disc/Unit</label><input type="number" min="0" value={it.discountPerUnit} onChange={e => handleItemChange(i, 'discountPerUnit', e.target.value)} className={inp + " !text-xs"} placeholder="0" /></div>
-                <div className="col-span-1 text-right"><p className="text-xs font-bold text-gv-text">{fmt((Number(it.quantity)||0) * ((Number(it.salePricePerUnit)||0) - (Number(it.discountPerUnit)||0)))}</p></div>
-                <div className="col-span-1 text-right">{items.length > 1 && <button type="button" onClick={() => removeItem(i)} className="p-1 rounded hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>}</div>
-              </div>
-            ))}</div>
-          </div>
+          <SaleLines items={items} inventory={inventory} fields={SALE_FIELDS} lineTotal={saleLine} onChange={handleItemChange} onAdd={addItem} onRemove={removeItem} checkStock />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-4 space-y-3">
               <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">💰 Totals</p>
@@ -201,7 +199,7 @@ export default function Sales() {
         <div className="p-6 space-y-4">
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div><span className="text-gv-muted">Customer:</span> <span className="font-bold">{viewSale.customerName}</span></div>
-            <div><span className="text-gv-muted">Date:</span> <span className="font-bold">{new Date(viewSale.saleDate).toLocaleDateString()}</span></div>
+            <div><span className="text-gv-muted">Date:</span> <span className="font-bold">{showDate(viewSale.saleDate)}</span></div>
             <div><span className="text-gv-muted">Status:</span> <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(viewSale.status)}`}>{viewSale.status?.toUpperCase()}</span></div>
             <div><span className="text-gv-muted">Mode:</span> <span className="font-bold">{viewSale.paymentMode}</span></div>
           </div>
@@ -225,19 +223,7 @@ export default function Sales() {
               <div><label className="block text-xs font-semibold mb-1.5">Phone</label><input value={custPhone} onChange={e => setCustPhone(e.target.value)} className={inp} placeholder="Optional" /></div>
             </div>
           </div>
-          <div>
-            <div className="flex items-center justify-between mb-3"><p className="text-xs font-bold text-gv-primary uppercase tracking-wider">📦 Products</p><button type="button" onClick={addItem} className="text-xs font-semibold text-gv-accent hover:underline">+ Add Product</button></div>
-            <div className="space-y-3">{items.map((it, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 items-end bg-gv-bg/30 rounded-lg p-3 border border-gv-border">
-                <div className="col-span-4"><label className="block text-[10px] font-semibold mb-1">Product</label><select value={it.inventory} onChange={e => handleItemChange(i, 'inventory', e.target.value)} className={inp + " !text-xs"}><option value="">Select</option>{inventory.map(inv => <option key={inv._id} value={inv._id}>{inv.productName}{inv.packagingSize ? ` (${inv.packagingSize})` : ''} — {inv.quantity} {inv.unit}</option>)}</select></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Qty</label><input type="number" min="1" value={it.quantity} onChange={e => handleItemChange(i, 'quantity', e.target.value)} className={inp + " !text-xs"} /></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Price/Unit</label><input type="number" min="0" value={it.salePricePerUnit} onChange={e => handleItemChange(i, 'salePricePerUnit', e.target.value)} className={inp + " !text-xs"} /></div>
-                <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Disc/Unit</label><input type="number" min="0" value={it.discountPerUnit} onChange={e => handleItemChange(i, 'discountPerUnit', e.target.value)} className={inp + " !text-xs"} placeholder="0" /></div>
-                <div className="col-span-1 text-right"><p className="text-xs font-bold text-gv-text">{fmt((Number(it.quantity)||0) * ((Number(it.salePricePerUnit)||0) - (Number(it.discountPerUnit)||0)))}</p></div>
-                <div className="col-span-1 text-right">{items.length > 1 && <button type="button" onClick={() => removeItem(i)} className="p-1 rounded hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>}</div>
-              </div>
-            ))}</div>
-          </div>
+          <SaleLines items={items} inventory={inventory} fields={SALE_FIELDS} lineTotal={saleLine} onChange={handleItemChange} onAdd={addItem} onRemove={removeItem} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-4 space-y-3">
               <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">💰 Totals</p>
@@ -289,7 +275,7 @@ export default function Sales() {
 function DeleteDetails({ sale }) {
   const { stock, khata, cash } = billEffects(sale)
   const lines = [
-    ['Customer', sale.customerName], ['Date', sale.saleDate ? new Date(sale.saleDate).toLocaleDateString() : '—'], ['Total', fmt(sale.totalAmount)],
+    ['Customer', sale.customerName], ['Date', showDate(sale.saleDate)], ['Total', fmt(sale.totalAmount)],
     ['Stock', stock], ['Khata', khata], ['Cash', cash],
   ]
   return (

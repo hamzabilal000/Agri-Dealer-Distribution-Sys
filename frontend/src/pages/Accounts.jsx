@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
@@ -72,7 +74,7 @@ export default function Accounts() {
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">{tabs.map(t => <button key={t.id} onClick={() => { setTab(t.id); setLedger(null); document.getElementById('main-content')?.scrollTo(0, 0) }} className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === t.id ? 'bg-gv-primary text-white shadow-lg shadow-gv-primary/20' : 'bg-white border border-gv-border text-gv-text hover:bg-gv-bg'}`}><t.icon className="w-4 h-4" />{t.label}</button>)}</div>
 
-      {loading && <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>}
+      {loading && <ListLoading />}
 
       {/* ── RECEIVABLES ── */}
       {!loading && tab === 'receivables' && <div className="space-y-4">
@@ -88,9 +90,9 @@ export default function Accounts() {
           <div style={{ textAlign: 'right' }}>
             <span style={{
               padding: '6px 14px', borderRadius: '10px', background: 'rgba(255,255,255,0.2)',
-              fontSize: '13px', fontWeight: '700',
+              fontSize: '13px', fontWeight: '700', display: 'inline-block', textAlign: 'center',
             }}>
-              {receivables.customers?.length || 0} customers owe you
+              {receivables.customers?.length === 1 ? '1 customer owes you' : `${receivables.customers?.length || 0} customers owe you`}
             </span>
           </div>
         </div>
@@ -156,7 +158,7 @@ export default function Accounts() {
         </div>
         <table className="w-full text-sm"><thead><tr className="bg-gv-bg/20">{['Date','Type','Description','Debit','Credit','Balance'].map(h => <th key={h} className="text-left px-4 py-2 text-xs font-semibold text-gv-muted uppercase">{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-gv-border">{ledger.entries?.map((e, i) => <tr key={i} className="hover:bg-gv-bg/20">
-            <td className="px-4 py-2 text-xs">{new Date(e.date).toLocaleDateString()}</td>
+            <td className="px-4 py-2 text-xs">{showDate(e.date)}</td>
             <td className="px-4 py-2"><span className={`px-2 py-0.5 rounded text-[10px] font-bold ${e.type === 'sale' || e.type === 'purchase' ? 'bg-blue-100 text-blue-700' : e.type === 'payment' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{e.type}</span></td>
             <td className="px-4 py-2">{e.description}</td>
             <td className="px-4 py-2 text-red-600 font-semibold">{e.debit > 0 ? fmt(e.debit) : '—'}</td>

@@ -1,9 +1,11 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { Suspense, useState, useEffect } from 'react'
+import { Suspense, useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
-import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal, HiOutlineX } from 'react-icons/hi'
+import { HiOutlineHome, HiOutlineOfficeBuilding, HiOutlineCube, HiOutlineLightningBolt, HiOutlineBell, HiOutlineLogout, HiOutlineMenu, HiOutlineCog, HiOutlineShoppingCart, HiOutlineUsers, HiOutlineCash, HiOutlineChartBar, HiOutlineClipboardList, HiOutlineCreditCard, HiOutlineChevronDown, HiOutlineDocumentText, HiOutlineBookOpen, HiOutlineCalculator, HiOutlineSwitchHorizontal, HiOutlineX, HiChevronDoubleLeft, HiChevronDoubleRight } from 'react-icons/hi'
 import api from '../services/api.js'
 import PageLoading from './PageLoading.jsx'
+import { usePhoneTables } from '../utils/usePhoneTables.js'
+import { loadOtherPages } from '../utils/lazyPage.js'
 
 const navGroups = [
   { items: [{ to: '/', icon: HiOutlineHome, label: 'Home', end: true }] },
@@ -42,6 +44,15 @@ const navGroups = [
   },
 ]
 
+// The pages used all day, always at the thumb on a phone
+const phoneBar = [
+  { to: '/', icon: HiOutlineHome, label: 'Home', end: true },
+  { to: '/sales', icon: HiOutlineDocumentText, label: 'Sale' },
+  { to: '/inventory', icon: HiOutlineCube, label: 'Stock' },
+  { to: '/accounts', icon: HiOutlineCash, label: 'Money' },
+  { to: '/ai-prediction', icon: HiOutlineLightningBolt, label: 'AI Help' },
+]
+
 // The small menu shows only the icons. It is for computers; on a phone the menu is hidden anyway.
 const SMALL = 'smallMenu'
 const savedSmall = () => { try { return localStorage.getItem(SMALL) === '1' } catch { return false } }
@@ -57,8 +68,11 @@ export default function Layout() {
   const words = small ? 'lg:hidden' : '' // everything that is not an icon
   const middle = small ? 'lg:justify-center lg:px-0' : ''
 
-  const toggleMenu = () => {
-    if (!window.matchMedia('(min-width: 1024px)').matches) return setSidebarOpen(true)
+  const mainRef = useRef(null)
+  usePhoneTables(mainRef)
+  useEffect(() => loadOtherPages(), [])
+
+  const toggleSmall = () => {
     setSmall(!small)
     try { localStorage.setItem(SMALL, small ? '0' : '1') } catch { /* storage is blocked: it works until the next refresh */ }
   }
@@ -79,7 +93,7 @@ export default function Layout() {
   const handleLogout = async () => { await logout(); navigate('/login') }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gv-bg">
+    <div className="flex h-dvh overflow-hidden bg-gv-bg">
       {/* Sidebar */}
       <aside id="menu" className={`fixed inset-y-0 left-0 z-50 w-60 flex-shrink-0 bg-gv-primary transform transition-[transform,width] duration-300 ease-in-out lg:translate-x-0 lg:static lg:inset-auto ${small ? 'lg:w-16' : ''} ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex flex-col h-full">
@@ -123,6 +137,13 @@ export default function Layout() {
             )}
           </div>
 
+          {/* Small menu, only on a computer */}
+          <button type="button" onClick={toggleSmall} aria-controls="menu" aria-expanded={!small} aria-label={small ? 'Show the full menu' : 'Make the menu small'} title={small ? 'Show the full menu' : undefined}
+            className={`hidden lg:flex items-center gap-2.5 mx-2 mt-2 px-3 py-2 rounded-lg text-xs font-semibold text-white/70 bg-white/5 hover:bg-white/15 hover:text-white ${middle}`}>
+            {small ? <HiChevronDoubleRight className="w-4 h-4 flex-shrink-0" /> : <HiChevronDoubleLeft className="w-4 h-4 flex-shrink-0" />}
+            <span className={`whitespace-nowrap ${words}`}>Make menu small</span>
+          </button>
+
           {/* Nav */}
           <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto scrollbar-thin">
             {navGroups.map((group, gi) => (
@@ -130,7 +151,7 @@ export default function Layout() {
                 {group.title && <p className={`px-3 py-1.5 text-[9px] font-bold text-white/30 tracking-[0.15em] uppercase ${words}`}>{group.title}</p>}
                 {group.items.map(({ to, icon: Icon, label, end }) => (
                   <NavLink key={to} to={to} end={end} onClick={() => setSidebarOpen(false)} title={small ? label : undefined}
-                    className={({ isActive }) => `relative ${middle} flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-all duration-200 ${isActive ? 'bg-white/15 text-white shadow-sm' : 'text-white/60 hover:bg-white/8 hover:text-white'}`}>
+                    className={({ isActive }) => `relative ${middle} flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors duration-150 ${isActive ? 'bg-white/15 text-white shadow-sm' : 'text-white/60 hover:bg-white/8 hover:text-white'}`}>
                     <Icon className="w-4 h-4 flex-shrink-0" />
                     <span className={words}>{label}</span>
                     {label === 'Alerts' && unread > 0 && <span className={`ml-auto bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full ${small ? 'lg:absolute lg:-top-0.5 lg:right-0.5' : ''}`}>{unread}</span>}
@@ -163,8 +184,8 @@ export default function Layout() {
 
       {/* Main */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
-        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-4 sm:px-6 py-3 flex items-center justify-between">
-          <button type="button" onClick={toggleMenu} aria-controls="menu" aria-label="Menu" title={small ? 'Show the full menu' : 'Make the menu small'} className="p-2 rounded-lg hover:bg-gv-bg transition-colors"><HiOutlineMenu className="w-6 h-6" /></button>
+        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-4 sm:px-6 py-2 lg:py-3 flex items-center justify-between">
+          <button type="button" onClick={() => setSidebarOpen(true)} aria-controls="menu" aria-label="Menu" className="lg:hidden p-2 rounded-lg hover:bg-gv-bg transition-colors"><HiOutlineMenu className="w-6 h-6" /></button>
           <div className="flex items-center gap-3 ml-auto">
             {branch && (
               <span style={{
@@ -177,26 +198,30 @@ export default function Layout() {
             )}
             <NavLink to="/alerts" className="relative p-2 rounded-lg hover:bg-gv-bg transition-colors">
               <HiOutlineBell className="w-5 h-5 text-gv-muted" />
-              {unread > 0 && <span className="notification-badge absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
+              {unread > 0 && <span key={unread} className="badge-pop absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
             </NavLink>
           </div>
         </header>
-        <main id="main-content" className="flex-1 p-4 sm:p-6 overflow-y-auto">
+        <main id="main-content" ref={mainRef} className="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto">
           {/* The key shows the placeholder at once on every menu click. Without it the old page stays until the new file is here. */}
           <Suspense key={pathname} fallback={<PageLoading />}><Outlet /></Suspense>
-          {!chatPage && <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px', animation: 'footerFadeIn 1s ease forwards' }}>
+          {!chatPage && <footer style={{ marginTop: '40px', paddingTop: '20px', borderTop: '1px solid #dde9d7', textAlign: 'center', paddingBottom: '16px' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 20px', borderRadius: '24px', background: 'linear-gradient(135deg, rgba(22,66,40,0.03), rgba(34,167,107,0.06))', border: '1px solid #dde9d7' }}>
-              <span style={{ fontSize: '14px', animation: 'leafSpin 4s ease-in-out infinite' }}>🌿</span>
+              <span style={{ fontSize: '14px' }}>🌿</span>
               <span style={{ fontSize: '12px', color: '#17342c', fontWeight: '700' }}>Vehari Zarai Corporation</span>
               <span style={{ color: '#dde9d7' }}>·</span>
               <span style={{ fontSize: '13px', fontFamily: 'serif', color: '#22a76b', fontWeight: '600' }}>وہاڑی زرعی کارپوریشن</span>
             </div>
           </footer>}
-          <style>{`
-            @keyframes footerFadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-            @keyframes leafSpin { 0%, 100% { transform: rotate(0deg) scale(1); } 25% { transform: rotate(10deg) scale(1.1); } 75% { transform: rotate(-10deg) scale(1.1); } }
-          `}</style>
         </main>
+        {/* Bottom bar, only on a phone or a narrow window */}
+        <nav aria-label="Main pages" className="phone-bar lg:hidden grid grid-cols-5 border-t border-gv-border bg-white">
+          {phoneBar.map(({ to, icon: Icon, label, end }) => (
+            <NavLink key={to} to={to} end={end} className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold ${isActive ? 'text-gv-accent' : 'text-gv-muted'}`}>
+              {({ isActive }) => <><span className={`flex items-center justify-center w-12 h-6 rounded-full transition-colors duration-200 ${isActive ? 'bg-gv-accent/15' : ''}`}><Icon className="w-5 h-5" /></span>{label}</>}
+            </NavLink>
+          ))}
+        </nav>
       </div>
     </div>
   )

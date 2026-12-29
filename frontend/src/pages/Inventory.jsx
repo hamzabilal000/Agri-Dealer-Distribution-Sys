@@ -1,5 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useDebounced } from '../utils/useDebounced.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -15,6 +18,7 @@ export default function Inventory() {
   const [companies, setCompanies] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const find = useDebounced(search)
   const [filterCompany, setFilterCompany] = useState('')
   const [filterLowStock, setFilterLowStock] = useState(false)
   const [filterUnfinished, setFilterUnfinished] = useState(false)
@@ -35,7 +39,7 @@ export default function Inventory() {
 
   const fetchInventory = useCallback(async () => {
     try {
-      const params = { search }
+      const params = { search: find }
       if (filterCompany) params.company = filterCompany
       if (filterLowStock) params.lowStock = 'true'
       if (filterUnfinished) params.unfinished = 'true'
@@ -43,7 +47,7 @@ export default function Inventory() {
       setItems(data.inventory)
     } catch { toast.error('Failed to load inventory') }
     finally { setLoading(false) }
-  }, [search, filterCompany, filterLowStock, filterUnfinished])
+  }, [find, filterCompany, filterLowStock, filterUnfinished])
 
   useEffect(() => { api.get('/inventory/register').then(r => setRegister(r.data)).catch(() => {}) }, [])
   useEffect(() => { api.get('/companies/names').then(r => setCompanies(r.data.companies)).catch(() => {}) }, [])
@@ -167,7 +171,7 @@ export default function Inventory() {
       </div>
 
       {/* Table */}
-      {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+      {loading ? <ListLoading />
       : items.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No items found.</p></div>
       : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-[13px] table-fixed min-w-[900px]">
         <colgroup><col style={{ width: '19%' }} /><col style={{ width: '11%' }} /><col style={{ width: '10%' }} /><col style={{ width: '9%' }} /><col style={{ width: '10%' }} /><col style={{ width: '10%' }} /><col style={{ width: '8%' }} /><col style={{ width: '7%' }} /><col style={{ width: '16%' }} /></colgroup>
@@ -180,7 +184,7 @@ export default function Inventory() {
             <td className="px-2.5 py-2.5 font-bold text-gv-text align-top">{item.quantity} <span className="font-medium text-gv-muted text-xs">{item.unit}</span></td>
             <td className="px-2.5 py-2.5 align-top"><p className="text-gv-muted text-xs">₨{item.purchasePricePerUnit || item.purchasePrice}</p><p className="text-gv-text font-semibold">₨{item.salePricePerUnit || item.salePrice}</p></td>
             <td className="px-2.5 py-2.5 text-gv-text font-semibold align-top">₨{((item.salePricePerUnit || item.salePrice) * item.quantity).toLocaleString()}</td>
-            <td className="px-2.5 py-2.5 text-gv-muted text-xs align-top">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : '—'}</td>
+            <td className="px-2.5 py-2.5 text-gv-muted text-xs align-top">{showDate(item.expiryDate)}</td>
             <td className="px-2.5 py-2.5 align-top">{badge(item)}</td>
             <td className="px-2 py-2.5 align-top"><div className="flex items-center">
               <button onClick={() => openStock(item._id, 'in')} className="p-1 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Stock IN"><HiOutlineArrowUp className="w-4 h-4" /></button>

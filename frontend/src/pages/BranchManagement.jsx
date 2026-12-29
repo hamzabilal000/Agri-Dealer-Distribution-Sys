@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -130,7 +132,7 @@ export default function BranchManagement() {
 
       <div className="flex flex-wrap gap-2">{tabs.map(t => <button key={t.id} onClick={() => { setTab(t.id); document.getElementById('main-content')?.scrollTo(0, 0) }} className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${tab === t.id ? 'bg-gv-primary text-white shadow-lg shadow-gv-primary/20' : 'bg-white border border-gv-border hover:bg-gv-bg'}`}><t.icon className="w-4 h-4" />{t.label}</button>)}</div>
 
-      {loading && <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>}
+      {loading && <ListLoading />}
 
       {/* ── Branches ── */}
       {!loading && tab === 'branches' && <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -168,7 +170,7 @@ export default function BranchManagement() {
             <td className="px-4 py-3 font-semibold">{t.destinationBranchName}</td>
             <td className="px-4 py-3">{t.items?.map(i => `${i.productName} ×${i.quantity}`).join(', ')}</td>
             <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(t.status)}`}>{t.status?.replace('_', ' ').toUpperCase()}</span></td>
-            <td className="px-4 py-3 text-xs text-gv-muted">{new Date(t.createdAt).toLocaleDateString()}</td>
+            <td className="px-4 py-3 text-xs text-gv-muted">{showDate(t.createdAt)}</td>
             <td className="px-4 py-3"><div className="flex gap-1">
               {t.status === 'in_transit' && <button onClick={() => receiveTransfer(t._id)} className="px-2 py-1 rounded bg-emerald-50 text-emerald-600 text-xs font-semibold hover:bg-emerald-100">Receive</button>}
               {(t.status === 'pending' || t.status === 'in_transit') && <button onClick={() => setConfirmAction({ onConfirm: () => cancelTransfer(t._id), title: 'Cancel this transfer?', message: `This stock transfer will be cancelled. The items go back to the stock of ${t.sourceBranchName}.` })} className="px-2 py-1 rounded bg-red-50 text-red-600 text-xs font-semibold hover:bg-red-100">Cancel</button>}
@@ -179,7 +181,7 @@ export default function BranchManagement() {
       {/* ── Exchange Rates ── */}
       {!loading && tab === 'rates' && <div className="space-y-4">
         <button onClick={() => setShowRate(true)} className="inline-flex items-center gap-2 px-4 py-2 bg-gv-primary text-white rounded-xl font-semibold text-sm"><HiOutlinePlus className="w-4 h-4" />Set Rate</button>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{rates.map((r, i) => <div key={i} className="bg-white rounded-xl border border-gv-border p-4"><div className="flex items-center gap-2 mb-2"><span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 text-xs font-bold">{r.fromCurrency}</span><HiOutlineArrowRight className="w-4 h-4 text-gv-muted" /><span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-bold">{r.toCurrency}</span></div><p className="text-2xl font-black text-gv-text">{r.rate}</p><p className="text-[10px] text-gv-muted mt-1">Updated: {new Date(r.effectiveDate).toLocaleDateString()}</p></div>)}</div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{rates.map((r, i) => <div key={i} className="bg-white rounded-xl border border-gv-border p-4"><div className="flex items-center gap-2 mb-2"><span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 text-xs font-bold">{r.fromCurrency}</span><HiOutlineArrowRight className="w-4 h-4 text-gv-muted" /><span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-bold">{r.toCurrency}</span></div><p className="text-2xl font-black text-gv-text">{r.rate}</p><p className="text-[10px] text-gv-muted mt-1">Updated: {showDate(r.effectiveDate)}</p></div>)}</div>
         {rates.length === 0 && <p className="text-gv-muted text-center py-4">No exchange rates configured.</p>}
       </div>}
 

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import api from '../services/api.js'
+import { showDate, showDateTime } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import { HiOutlineBell, HiOutlineCheck, HiOutlineTrash, HiOutlineExclamation, HiOutlineClock, HiOutlineCash, HiOutlineRefresh, HiOutlineX, HiOutlineEyeOff } from 'react-icons/hi'
 
@@ -47,7 +49,7 @@ export default function Alerts() {
     { key: 'expiry', label: 'Expiry Alerts', count: (expiry.expired?.length || 0) + (expiry.expiringSoon?.length || 0) },
   ]
 
-  if (loading) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+  if (loading) return <ListLoading />
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -89,7 +91,7 @@ export default function Alerts() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap"><p className="text-sm font-bold text-gv-text">{n.title}</p><span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${cfg.bg} ${cfg.text}`}>{cfg.label}</span>{n.priority === 'critical' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700">CRITICAL</span>}</div>
                 <p className="text-xs text-gv-muted mt-0.5">{n.message}</p>
-                <p className="text-[10px] text-gv-muted mt-1">{new Date(n.createdAt).toLocaleString()}{n.dueDate && ` · Due: ${new Date(n.dueDate).toLocaleDateString()}`}</p>
+                <p className="text-[10px] text-gv-muted mt-1">{showDateTime(n.createdAt)}{n.dueDate && ` · Due: ${showDate(n.dueDate)}`}</p>
               </div>
               <div className="flex gap-1 flex-shrink-0">
                 {!n.isRead && <button onClick={() => markRead(n._id)} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Mark read"><HiOutlineCheck className="w-4 h-4" /></button>}
@@ -110,8 +112,8 @@ export default function Alerts() {
 
       {/* ── Expiry ── */}
       {tab === 'expiry' && <div className="space-y-6">
-        {expiry.expired?.length > 0 && <div><h3 className="text-sm font-bold text-red-600 mb-2">⚠️ Expired ({expiry.expired.length})</h3><div className="bg-white rounded-xl border border-red-200 overflow-hidden"><table className="w-full text-sm"><thead className="bg-red-50"><tr>{['Product', 'Company', 'Expiry Date', 'Qty'].map(h => <th key={h} className="text-left px-5 py-2 text-xs font-semibold text-red-600 uppercase">{h}</th>)}</tr></thead><tbody className="divide-y divide-red-100">{expiry.expired.map(i => <tr key={i._id}><td className="px-5 py-2 font-bold">{i.productName}</td><td className="px-5 py-2 text-gv-muted">{i.companyName}</td><td className="px-5 py-2 text-red-600 font-semibold">{new Date(i.expiryDate).toLocaleDateString()}</td><td className="px-5 py-2">{i.quantity} {i.unit}</td></tr>)}</tbody></table></div></div>}
-        {expiry.expiringSoon?.length > 0 && <div><h3 className="text-sm font-bold text-orange-600 mb-2">⏰ Expiring Soon ({expiry.expiringSoon.length})</h3><div className="bg-white rounded-xl border border-orange-200 overflow-hidden"><table className="w-full text-sm"><thead className="bg-orange-50"><tr>{['Product', 'Company', 'Expiry Date', 'Qty'].map(h => <th key={h} className="text-left px-5 py-2 text-xs font-semibold text-orange-600 uppercase">{h}</th>)}</tr></thead><tbody className="divide-y divide-orange-100">{expiry.expiringSoon.map(i => <tr key={i._id}><td className="px-5 py-2 font-bold">{i.productName}</td><td className="px-5 py-2 text-gv-muted">{i.companyName}</td><td className="px-5 py-2 text-orange-600 font-semibold">{new Date(i.expiryDate).toLocaleDateString()}</td><td className="px-5 py-2">{i.quantity} {i.unit}</td></tr>)}</tbody></table></div></div>}
+        {expiry.expired?.length > 0 && <div><h3 className="text-sm font-bold text-red-600 mb-2">⚠️ Expired ({expiry.expired.length})</h3><div className="bg-white rounded-xl border border-red-200 overflow-hidden"><table className="w-full text-sm"><thead className="bg-red-50"><tr>{['Product', 'Company', 'Expiry Date', 'Qty'].map(h => <th key={h} className="text-left px-5 py-2 text-xs font-semibold text-red-600 uppercase">{h}</th>)}</tr></thead><tbody className="divide-y divide-red-100">{expiry.expired.map(i => <tr key={i._id}><td className="px-5 py-2 font-bold">{i.productName}</td><td className="px-5 py-2 text-gv-muted">{i.companyName}</td><td className="px-5 py-2 text-red-600 font-semibold">{showDate(i.expiryDate)}</td><td className="px-5 py-2">{i.quantity} {i.unit}</td></tr>)}</tbody></table></div></div>}
+        {expiry.expiringSoon?.length > 0 && <div><h3 className="text-sm font-bold text-orange-600 mb-2">⏰ Expiring Soon ({expiry.expiringSoon.length})</h3><div className="bg-white rounded-xl border border-orange-200 overflow-hidden"><table className="w-full text-sm"><thead className="bg-orange-50"><tr>{['Product', 'Company', 'Expiry Date', 'Qty'].map(h => <th key={h} className="text-left px-5 py-2 text-xs font-semibold text-orange-600 uppercase">{h}</th>)}</tr></thead><tbody className="divide-y divide-orange-100">{expiry.expiringSoon.map(i => <tr key={i._id}><td className="px-5 py-2 font-bold">{i.productName}</td><td className="px-5 py-2 text-gv-muted">{i.companyName}</td><td className="px-5 py-2 text-orange-600 font-semibold">{showDate(i.expiryDate)}</td><td className="px-5 py-2">{i.quantity} {i.unit}</td></tr>)}</tbody></table></div></div>}
         {(!expiry.expired?.length && !expiry.expiringSoon?.length) && <p className="text-center text-gv-muted py-8">No expiry alerts</p>}
       </div>}
     </div>

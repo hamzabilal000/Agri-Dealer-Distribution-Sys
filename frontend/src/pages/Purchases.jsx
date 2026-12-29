@@ -1,12 +1,18 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useDebounced } from '../utils/useDebounced.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
+import SaleLines from '../components/SaleLines.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
-import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye, HiOutlineTrash, HiOutlineRefresh } from 'react-icons/hi'
+import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
+const BUY_FIELDS = [{ key: 'quantity', label: 'Qty', min: 1 }, { key: 'purchasePrice', label: 'Price/Unit' }]
+const buyLine = (it) => (Number(it.quantity)||0) * (Number(it.purchasePrice)||0)
 
 export default function Purchases() {
   const [list, setList] = useState([])
@@ -14,6 +20,7 @@ export default function Purchases() {
   const [inventory, setInventory] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const find = useDebounced(search)
   const [showNew, setShowNew] = useState(false)
   const [viewPO, setViewPO] = useState(null)
   const [payModal, setPayModal] = useState(null)
@@ -30,9 +37,9 @@ export default function Purchases() {
   const [saving, setSaving] = useState(false)
 
   const fetchPurchases = useCallback(async () => {
-    try { const { data } = await api.get('/purchases', { params: { search } }); setList(data.purchases) }
+    try { const { data } = await api.get('/purchases', { params: { search: find } }); setList(data.purchases) }
     catch { toast.error('Failed') } finally { setLoading(false) }
-  }, [search])
+  }, [find])
 
   useEffect(() => {
     api.get('/companies/names').then(r => setCompanies(r.data.companies)).catch(() => {})
@@ -44,7 +51,7 @@ export default function Purchases() {
   const addItem = () => setItems([...items, { inventory: '', quantity: '', purchasePrice: '' }])
   const removeItem = (i) => setItems(items.filter((_, idx) => idx !== i))
 
-  const subtotal = items.reduce((s, it) => s + (Number(it.quantity)||0) * (Number(it.purchasePrice)||0), 0)
+  const subtotal = items.reduce((s, it) => s + buyLine(it), 0)
   const totalDisc = Number(discountAmt) || 0
 
   const handleSubmit = async (e) => {
@@ -76,17 +83,17 @@ export default function Purchases() {
 
       <div className="relative max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search PO number..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
 
-      {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+      {loading ? <ListLoading />
       : list.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No purchases found.</p></div>
       : <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm"><div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="bg-gv-bg/50"><tr>{['PO #','Company','Items','Total','Paid','Due','Status','Date','Actions'].map(h => <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gv-muted uppercase">{h}</th>)}</tr></thead>
         <tbody className="divide-y divide-gv-border">{list.map(p => (
           <tr key={p._id} className="hover:bg-gv-bg/30"><td className="px-4 py-3 font-bold text-gv-primary">{p.purchaseNumber}</td><td className="px-4 py-3 font-semibold">{p.companyName}</td><td className="px-4 py-3">{p.items?.length||0}</td><td className="px-4 py-3 font-bold">{fmt(p.totalAmount)}</td><td className="px-4 py-3 text-emerald-600">{fmt(p.paidAmount)}</td><td className="px-4 py-3 text-red-600 font-semibold">{fmt((p.totalAmount||0)-(p.discountAmount||0)-(p.paidAmount||0))}</td>
             <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusColor(p.status)}`}>{p.status?.toUpperCase()}</span></td>
-            <td className="px-4 py-3 text-xs text-gv-muted">{p.purchaseDate ? new Date(p.purchaseDate).toLocaleDateString() : '—'}</td>
+            <td className="px-4 py-3 text-xs text-gv-muted">{showDate(p.purchaseDate)}</td>
             <td className="px-4 py-3"><div className="flex gap-0.5">
-              <button onClick={async () => { const { data } = await api.get(`/purchases/${p._id}`); setViewPO(data.purchase) }} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlineEye className="w-4 h-4" /></button>
-              {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
+              <button onClick={async () => { const { data } = await api.get(`/purchases/${p._id}`); setViewPO(data.purchase) }} title="View" className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlineEye className="w-4 h-4" /></button>
+              {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmt('') }} title="Pay" className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
             </div></td></tr>))}</tbody>
       </table></div></div>}
 
@@ -95,16 +102,7 @@ export default function Purchases() {
         <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border sticky top-0 bg-white z-10 rounded-t-2xl"><h2 className="text-lg font-bold">📦 New Purchase</h2><button onClick={() => setShowNew(false)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div>
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
           <div><label className="block text-xs font-semibold mb-1.5">Company *</label><select value={company} onChange={e => setCompany(e.target.value)} className={inp} required><option value="">Select</option>{companies.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
-          <div>
-            <div className="flex items-center justify-between mb-2"><p className="text-xs font-bold text-gv-primary uppercase">Products</p><button type="button" onClick={addItem} className="text-xs font-semibold text-gv-accent hover:underline">+ Add</button></div>
-            {items.map((it, i) => <div key={i} className="grid grid-cols-12 gap-2 items-end bg-gv-bg/30 rounded-lg p-3 border border-gv-border mb-2">
-              <div className="col-span-5"><label className="block text-[10px] font-semibold mb-1">Product</label><select value={it.inventory} onChange={e => handleItemChange(i, 'inventory', e.target.value)} className={inp+" !text-xs"}><option value="">Select</option>{inventory.map(inv => <option key={inv._id} value={inv._id}>{inv.productName}{inv.packagingSize ? ` (${inv.packagingSize})` : ''}</option>)}</select></div>
-              <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Qty</label><input type="number" min="1" value={it.quantity} onChange={e => handleItemChange(i, 'quantity', e.target.value)} className={inp+" !text-xs"} /></div>
-              <div className="col-span-2"><label className="block text-[10px] font-semibold mb-1">Price/Unit</label><input type="number" min="0" value={it.purchasePrice} onChange={e => handleItemChange(i, 'purchasePrice', e.target.value)} className={inp+" !text-xs"} /></div>
-              <div className="col-span-2 text-right"><p className="text-xs font-bold">{fmt((Number(it.quantity)||0)*(Number(it.purchasePrice)||0))}</p></div>
-              <div className="col-span-1">{items.length > 1 && <button type="button" onClick={() => removeItem(i)} className="p-1 rounded hover:bg-red-50 text-red-500"><HiOutlineTrash className="w-4 h-4" /></button>}</div>
-            </div>)}
-          </div>
+          <SaleLines items={items} inventory={inventory} fields={BUY_FIELDS} lineTotal={buyLine} onChange={handleItemChange} onAdd={addItem} onRemove={removeItem} />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div><label className="block text-xs font-semibold mb-1.5">Discount ₨</label><input type="number" min="0" value={discountAmt} onChange={e => setDiscountAmt(e.target.value)} className={inp} placeholder="0" /></div>
             <div><label className="block text-xs font-semibold mb-1.5">Payment Mode</label><select value={paymentMode} onChange={e => setPaymentMode(e.target.value)} className={inp}><option value="cash">Cash</option><option value="bank_transfer">Bank Transfer</option><option value="credit">Credit (Company)</option></select></div>

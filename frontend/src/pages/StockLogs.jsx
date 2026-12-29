@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import api from '../services/api.js'
+import { showDateTime } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import { HiOutlineClipboardList } from 'react-icons/hi'
 
 export default function StockLogs() {
@@ -29,28 +31,28 @@ export default function StockLogs() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+        <ListLoading />
       ) : logs.length === 0 ? (
         <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No stock movements recorded yet.</p></div>
       ) : (
         <div className="bg-white rounded-xl border border-gv-border overflow-hidden shadow-sm">
           <table className="w-full text-sm">
             <thead className="bg-gv-bg/50">
-              <tr>{['Type', 'Product', 'Company', 'Qty', 'Previous', 'New', 'Reason', 'Date'].map(h => <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gv-muted uppercase tracking-wider">{h}</th>)}</tr>
+              <tr>{['Product', 'Type', 'Company', 'Qty', 'Previous', 'New', 'Reason', 'Date'].map(h => <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gv-muted uppercase tracking-wider">{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-gv-border">
               {logs.map(log => (
                 <tr key={log._id} className="hover:bg-gv-bg/30">
+                  <td className="px-4 py-3 font-bold text-gv-text">{log.productName}</td>
                   <td className="px-4 py-3">
                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${log.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : log.type === 'OUT' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>{log.type}</span>
                   </td>
-                  <td className="px-4 py-3 font-bold text-gv-text">{log.productName}</td>
                   <td className="px-4 py-3 text-gv-muted">{log.companyName || '—'}</td>
                   <td className="px-4 py-3 font-semibold">{log.quantity}</td>
                   <td className="px-4 py-3 text-gv-muted">{log.previousQuantity}</td>
                   <td className="px-4 py-3 font-semibold text-gv-text">{log.newQuantity}</td>
                   <td className="px-4 py-3 text-gv-muted text-xs">{log.reason || '—'}</td>
-                  <td className="px-4 py-3 text-gv-muted text-xs">{new Date(log.createdAt).toLocaleString()}</td>
+                  <td className="px-4 py-3 text-gv-muted text-xs">{showDateTime(log.createdAt)}</td>
                 </tr>
               ))}
             </tbody>

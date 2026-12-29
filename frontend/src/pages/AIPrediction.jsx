@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { HiOutlineCamera, HiOutlinePhotograph, HiOutlinePaperAirplane, HiOutlineX, HiOutlineRefresh, HiOutlineLightningBolt, HiOutlineDocumentText, HiOutlineUsers, HiOutlineChartBar } from 'react-icons/hi'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useAiInfo } from '../utils/useAiInfo.js'
 import { newId, savedText } from '../utils/useFormId.js'
 import { shrinkPhoto } from '../utils/photo.js'
 import { loadChat, saveChat, dropChat } from '../utils/savedChat.js'
@@ -32,7 +33,7 @@ export default function AIPrediction() {
   const [cameraOpen, setCameraOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [asking, setAsking] = useState(null) // the question that waits for its answer
-  const [info, setInfo] = useState(null)
+  const { info, status: aiStatus, check: loadInfo, answered } = useAiInfo()
   const chatState = useRef(saved?.state || {})
   const chatId = useRef(saved?.chatId || '') // the same for all questions of one chat, for the list of questions
   const lastPhoto = useRef('')
@@ -42,9 +43,6 @@ export default function AIPrediction() {
   const listRef = useRef(null)
   const lastRef = useRef(null)
   const nextId = useRef(Math.max(0, ...(saved?.messages || []).map((m) => m.id)) + 1)
-
-  const loadInfo = () => api.get('/predict/info').then(({ data }) => setInfo(data)).catch(() => setInfo({ offline: true }))
-  useEffect(() => { loadInfo() }, [])
 
   // Runs after every change, also of a card, so a refresh finds the chat as it is on the screen.
   // Only opening the page is no change, so the 12 hours do not start again.
@@ -77,10 +75,12 @@ export default function AIPrediction() {
       const { data } = await api.post('/predict/agent-chat', {
         message, history, quick, bill, chatId: chatId.current, state: chatState.current, imageBase64: image || (waitingForCrop && !bill ? lastPhoto.current : null),
       })
+      answered()
       chatState.current = data.state || {}
       const shown = (data.cards || []).filter((c) => c.type === 'treatment' || c.type === 'check').map((c) => (c.type === 'check' ? `[asked: ${c.crop}, ${c.problem}?]` : `[shown: ${c.crop}, ${c.problem}, ${c.medicine?.name || 'no medicine in stock'}]`))
       add({ role: 'assistant', text: data.reply, lang: data.lang, cards: data.cards, actions: data.actions?.map((a) => ({ ...a, turnId: data.turnId })), chips: data.chips, turnId: data.turnId, memory: [data.reply, ...shown].join(' ') })
     } catch (err) {
+      if (!err.response || err.response.status >= 500) loadInfo() // asleep again, or no internet
       add({ role: 'assistant', failed: true, text: err.response?.data?.message || 'Internet ya AI service ka masla hai. Thori dair baad dobara koshish karein.', retry: { message, image, quick, bill, show } })
     } finally {
       setBusy(false)
@@ -145,14 +145,14 @@ export default function AIPrediction() {
     ask({ message: 'Ghalat hai', quick: true })
   }
 
-  const closeWords = useCallback(() => { setWordsOpen(false); loadInfo() }, [])
+  const closeWords = useCallback(() => { setWordsOpen(false); loadInfo() }, [loadInfo])
 
   const closeQuestions = useCallback(() => setQuestionsOpen(false), [])
 
   const newChat = () => { dropChat(chatId.current); setMessages([]); chatState.current = {}; chatId.current = ''; lastPhoto.current = '' }
 
   return (
-    <div className="max-w-3xl mx-auto flex flex-col h-[calc(100dvh-105px)] min-h-[460px]">
+    <div className="max-w-3xl mx-auto flex flex-col h-full min-h-[430px]">
       <div className="flex items-center justify-between gap-3 pb-2">
         <div>
           <h1 className="text-2xl font-black text-gv-text whitespace-nowrap">AI Help</h1>
@@ -170,8 +170,18 @@ export default function AIPrediction() {
         </div>
       </div>
 
-      {info?.offline && <p className="pb-2 text-sm font-semibold text-red-600">AI service is not running</p>}
-      {info && !info.offline && !info.smart && <p className="pb-2 text-sm text-amber-700">Basic mode: smart AI is off, please write short and clear</p>}
+      {aiStatus === 'starting' && (
+        <p role="status" className="animate-fadeIn flex items-center gap-2.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-sm text-amber-900">
+          <span className="w-4 h-4 shrink-0 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" /> <span><strong>AI is starting.</strong> This can take about 1 minute.</span>
+        </p>
+      )}
+      {aiStatus === 'down' && (
+        <div role="alert" className="flex items-center justify-between gap-3 mb-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2">
+          <p className="text-sm font-semibold text-red-700">AI Help is not answering. Please check the internet.</p>
+          <button type="button" onClick={loadInfo} className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-bold hover:bg-red-700">Try again</button>
+        </div>
+      )}
+      {aiStatus === 'ready' && info && !info.smart && <p className="pb-2 text-sm text-amber-700">Basic mode: smart AI is off, please write short and clear</p>}
 
       <div className="flex-1 min-h-0 flex flex-col bg-white rounded-xl border border-gv-border shadow-sm overflow-hidden">
         <div ref={listRef} role="log" aria-live="polite" className="relative flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gv-bg/40">

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
@@ -95,9 +96,7 @@ export default function Payables() {
 
       {/* Table */}
       {loading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '48px' }}>
-          <div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" />
-        </div>
+        <ListLoading />
       ) : payables.length === 0 ? (
         <div style={{
           background: 'white', borderRadius: '18px', border: '1px solid #dde9d7',
@@ -173,14 +172,14 @@ export default function Payables() {
                             💵 Pay
                           </button>
                         )}
-                        <button onClick={() => { setEditModal(p._id); setEditAmount(p.amount) }} style={{
+                        <button title="Edit" onClick={() => { setEditModal(p._id); setEditAmount(p.amount) }} style={{
                           padding: '6px', borderRadius: '8px', border: 'none',
                           background: '#eff6ff', color: '#2563eb', cursor: 'pointer',
                           transition: 'all 0.2s', display: 'flex',
                         }}>
                           <HiOutlinePencil style={{ width: '14px', height: '14px' }} />
                         </button>
-                        <button onClick={() => setDeleteTarget(p)} style={{
+                        <button title="Delete" onClick={() => setDeleteTarget(p)} style={{
                           padding: '6px', borderRadius: '8px', border: 'none',
                           background: '#fef2f2', color: '#dc2626', cursor: 'pointer',
                           transition: 'all 0.2s', display: 'flex',

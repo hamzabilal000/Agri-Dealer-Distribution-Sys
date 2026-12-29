@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+/* The letters come from our own site, so the page does not wait for another server.
+   Inter and Noto Naskh Arabic are free fonts (SIL Open Font License). The Urdu file loads only when Urdu is on the screen. */
+@font-face {
+  font-family: 'Inter'; font-weight: 100 900; font-display: swap;
+  src: url('./assets/fonts/inter.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter'; font-weight: 100 900; font-display: swap;
+  src: url('./assets/fonts/inter-rupee.woff2') format('woff2');
+  unicode-range: U+20A8;
+}
+@font-face {
+  font-family: 'Noto Naskh Arabic'; font-weight: 400 700; font-display: swap;
+  src: url('./assets/fonts/naskh.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC;
+}
+
 @theme {
   --color-gv-primary: #164228;
   --color-gv-primary-light: #1f8a5b;
@@ -14,6 +32,7 @@
   --color-gv-warning: #f59e0b;
   --color-gv-success: #16a34a;
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Urdu needs its own letters and more line height */
@@ -101,26 +120,39 @@
 
 /* ═══════════════════════════════════════════
    ANIMATION UTILITY CLASSES
+   Short and one time only, so nobody waits for an animation. `backwards` and not `both`:
+   a transform that stays on a page would hold every fixed box inside that page.
    ═══════════════════════════════════════════ */
 
-.animate-fadeIn      { animation: fadeIn 0.4s ease-out both; }
-.animate-fadeInUp    { animation: fadeInUp 0.5s ease-out both; }
-.animate-fadeInDown  { animation: fadeInDown 0.4s ease-out both; }
-.animate-scaleIn     { animation: scaleIn 0.35s ease-out both; }
-.animate-slideRight  { animation: slideInRight 0.4s ease-out both; }
-.animate-slideLeft   { animation: slideInLeft 0.4s ease-out both; }
-.animate-countUp     { animation: countUp 0.6s ease-out both; }
+.animate-fadeIn      { animation: fadeIn 0.2s ease-out backwards; }
+.animate-fadeInUp    { animation: rise 0.28s var(--ease-soft) backwards; }
+.animate-fadeInDown  { animation: fadeInDown 0.28s var(--ease-soft) backwards; }
+.animate-scaleIn     { animation: scaleIn 0.22s var(--ease-soft) backwards; }
+.animate-slideRight  { animation: slideInRight 0.28s var(--ease-soft) backwards; }
+.animate-slideLeft   { animation: slideInLeft 0.28s var(--ease-soft) backwards; }
+.animate-countUp     { animation: countUp 0.3s var(--ease-soft) backwards; }
 .animate-pulseGlow   { animation: pulseGlow 2s ease-in-out infinite; }
+.pick-list           { animation: listIn 0.16s var(--ease-soft); transform-origin: top; }
+.badge-pop           { animation: badgePop 0.35s var(--ease-soft); }
 
-/* Staggered list item delays */
-.stagger-1  { animation-delay: 0.05s; }
-.stagger-2  { animation-delay: 0.10s; }
-.stagger-3  { animation-delay: 0.15s; }
-.stagger-4  { animation-delay: 0.20s; }
-.stagger-5  { animation-delay: 0.25s; }
-.stagger-6  { animation-delay: 0.30s; }
-.stagger-7  { animation-delay: 0.35s; }
-.stagger-8  { animation-delay: 0.40s; }
+@keyframes rise     { from { opacity: 0; transform: translateY(8px); } }
+@keyframes listIn   { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes badgePop { 0% { transform: scale(0.4); } 60% { transform: scale(1.2); } }
+@keyframes sheetIn  { from { transform: translateY(100%); } }
+
+/* Cards come in one after the other: the parent says .rise-each */
+.rise-each > * { animation: rise 0.32s var(--ease-soft) backwards; }
+.rise-each > :nth-child(2) { animation-delay: 0.03s; }
+.rise-each > :nth-child(3) { animation-delay: 0.06s; }
+.rise-each > :nth-child(4) { animation-delay: 0.09s; }
+.rise-each > :nth-child(5) { animation-delay: 0.12s; }
+.rise-each > :nth-child(n+6) { animation-delay: 0.15s; }
+
+/* A card that can be pressed. The shadow and the lift appear only with a real mouse. */
+.lift { transition: transform 0.2s var(--ease-soft), box-shadow 0.2s ease, border-color 0.2s ease; }
+@media (hover: hover) {
+  .lift:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -8px rgba(22, 66, 40, 0.18); }
+}
 
 /* Premium card hover */
 .premium-card {
@@ -147,22 +179,22 @@
   justify-content: center !important;
   padding: 1rem !important;
   background: rgba(0, 0, 0, 0.45) !important;
-  backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
-  animation: gvOverlayIn 0.2s ease-out both;
+  backdrop-filter: blur(3px) !important;
+  -webkit-backdrop-filter: blur(3px) !important;
+  animation: gvOverlayIn 0.15s ease-out both;
 }
 
 .gv-modal-panel {
   position: relative !important;
   width: 100% !important;
-  max-height: 90vh !important;
+  max-height: 90dvh !important;
   overflow-y: auto !important;
   background: #ffffff !important;
   border-radius: 1rem !important;
   box-shadow:
     0 24px 48px -12px rgba(0, 0, 0, 0.25),
     0 0 0 1px rgba(0, 0, 0, 0.05) !important;
-  animation: gvPanelIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: gvPanelIn 0.22s var(--ease-soft) backwards;
 }
 
 /* Slim scrollbar inside modal */
@@ -183,25 +215,14 @@
    PAGE TRANSITION
    ═══════════════════════════════════════════ */
 
-main > div {
-  animation: fadeInUp 0.4s ease-out both;
-}
-
-/* Grid cards — staggered entrance */
-.grid > a, .grid > div:not(.modal-backdrop) {
-  animation: fadeInUp 0.4s ease-out both;
-}
+main > div { animation: rise 0.25s var(--ease-soft) backwards; }
 
 /* ═══════════════════════════════════════════
-   TABLE ROW HOVER — subtle lift
+   TABLE ROWS
    ═══════════════════════════════════════════ */
 
-tbody tr {
-  transition: background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
-}
-tbody tr:hover {
-  transform: translateX(2px);
-}
+tbody tr { transition: background-color 0.15s ease; }
+td, .tabular { font-variant-numeric: tabular-nums; }
 
 /* ═══════════════════════════════════════════
    CARD MICRO-INTERACTIONS
@@ -225,8 +246,12 @@ tbody tr:hover {
    ═══════════════════════════════════════════ */
 
 button, a[role="button"], [type="submit"] {
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+  cursor: pointer;
 }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--color-gv-accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
 button:active:not(:disabled), [type="submit"]:active:not(:disabled) {
   transform: scale(0.97);
 }
@@ -249,7 +274,7 @@ input, select, textarea {
    ═══════════════════════════════════════════ */
 
 nav a {
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
   position: relative;
 }
 nav a::before {
@@ -264,17 +289,11 @@ nav a::before {
   border-radius: 0 3px 3px 0;
   transition: transform 0.25s ease;
 }
+.phone-bar a::before { display: none; }
+.phone-bar { padding-bottom: env(safe-area-inset-bottom); }
 nav a[aria-current="page"]::before,
 nav a.active::before {
   transform: translateY(-50%) scaleY(1);
-}
-
-/* ═══════════════════════════════════════════
-   NOTIFICATION BADGE BOUNCE
-   ═══════════════════════════════════════════ */
-
-.notification-badge {
-  animation: subtleBounce 2s ease-in-out infinite;
 }
 
 /* ═══════════════════════════════════════════
@@ -319,11 +338,53 @@ nav a.active::before {
   footer { margin-top: 24px !important; }
   footer > div { padding: 6px 14px !important; gap: 6px !important; flex-wrap: wrap; justify-content: center; }
 
-  /* Tables scroll horizontally */
+  /* Small tables scroll sideways. Big ones become cards, see below. */
   table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
-  /* Modal full width on mobile */
-  .gv-modal-panel { border-radius: 0.75rem !important; margin: 8px !important; }
+  /* A form comes up from the bottom, near the thumb, and uses the whole width */
+  .gv-modal-overlay { align-items: flex-end !important; padding: 0 !important; }
+  .gv-modal-panel {
+    max-width: 100% !important; max-height: 94dvh !important; border-radius: 1.25rem 1.25rem 0 0 !important;
+    padding-bottom: env(safe-area-inset-bottom); animation: sheetIn 0.28s var(--ease-soft) backwards;
+  }
+  .gv-modal-panel form.p-6, .gv-modal-panel > .p-6 { padding: 16px !important; }
+
+  /* An iPhone zooms into every box with letters smaller than 16px */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+}
+
+/* ═══════════════════════════════════════════
+   WIDE TABLES ON A PHONE — every row is a card
+   usePhoneTables.js writes data-label on every cell.
+   ═══════════════════════════════════════════ */
+
+@media (max-width: 768px) {
+  table[data-cards] { min-width: 0 !important; overflow: visible; }
+  table[data-cards] colgroup, table[data-cards] thead { display: none; }
+  table[data-cards] tbody { display: block; }
+  table[data-cards] tbody tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; padding: 14px 16px;
+    content-visibility: auto; contain-intrinsic-size: auto 190px; /* rows far below are not drawn yet */
+  }
+  table[data-cards] td { display: block; padding: 0 !important; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+  table[data-cards] td::before {
+    content: attr(data-label); display: block; margin-bottom: 1px;
+    font-size: 11px; font-weight: 600; color: var(--color-gv-muted);
+  }
+  table[data-cards] td:first-child { grid-column: 1 / -1; font-size: 15px; }
+  table[data-cards] td:first-child::before { display: none; }
+  table[data-cards] td[data-empty] { display: none; }
+  table[data-cards] td[colspan] { grid-column: 1 / -1; }
+  table[data-cards] td[data-buttons] { grid-column: 1 / -1; border-top: 1px solid var(--color-gv-border); padding-top: 10px !important; }
+  table[data-cards] td[data-buttons]::before { display: none; }
+  table[data-cards] td[data-buttons] > div { display: flex; flex-wrap: wrap; gap: 8px; }
+  table[data-cards] td[data-buttons] :is(button, a) {
+    flex: 1; min-width: 56px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px;
+    border: 1px solid var(--color-gv-border); border-radius: 10px;
+  }
+  table[data-cards] td[data-buttons] svg { width: 20px; height: 20px; }
+  /* An icon alone is a riddle, so its name stands below it */
+  table[data-cards] td[data-buttons] :is(button, a)[title]:has(svg)::after { content: attr(title); font-size: 11px; font-weight: 600; white-space: nowrap; }
 }
 
 @media (max-width: 480px) {

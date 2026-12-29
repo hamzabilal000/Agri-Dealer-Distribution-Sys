@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useDebounced } from '../utils/useDebounced.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -11,6 +13,7 @@ export default function Companies() {
   const [companies, setCompanies] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const find = useDebounced(search)
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(emptyForm)
@@ -22,11 +25,11 @@ export default function Companies() {
 
   const fetchCompanies = useCallback(async () => {
     try {
-      const { data } = await api.get('/companies', { params: { search } })
+      const { data } = await api.get('/companies', { params: { search: find } })
       setCompanies(data.companies)
     } catch { toast.error('Failed to load companies') }
     finally { setLoading(false) }
-  }, [search])
+  }, [find])
 
   useEffect(() => { fetchCompanies() }, [fetchCompanies])
 
@@ -85,7 +88,7 @@ export default function Companies() {
 
       {/* Table */}
       {loading ? (
-        <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+        <ListLoading />
       ) : companies.length === 0 ? (
         <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No companies found. Add your first company.</p></div>
       ) : (
@@ -118,8 +121,8 @@ export default function Companies() {
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-1">
-                        <button onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
-                        <button onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
+                        <button title="Edit" onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
+                        <button title="Delete" onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
                       </div>
                     </td>
                   </tr>

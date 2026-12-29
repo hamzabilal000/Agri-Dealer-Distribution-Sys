@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import api from '../services/api.js'
+import { showDate } from '../utils/date.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import { HiOutlineChartBar, HiOutlineDownload, HiOutlineDocumentText, HiOutlineCube, HiOutlineCash } from 'react-icons/hi'
 
@@ -56,7 +58,7 @@ export default function Reports() {
         </div>
       </div>
 
-      {loading && <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>}
+      {loading && <ListLoading />}
 
       {/* ── SALES REPORT ── */}
       {!loading && tab === 'sales' && salesData && <div className="space-y-6">
@@ -109,7 +111,7 @@ export default function Reports() {
           {invData.lowStock?.length > 0 && <div className="bg-white rounded-xl border border-amber-200 overflow-hidden"><div className="px-4 py-3 bg-amber-50 border-b border-amber-200"><h3 className="font-bold text-sm text-amber-700">⚠️ Low Stock ({invData.lowStock.length})</h3></div>
             <div className="divide-y divide-gv-border">{invData.lowStock.slice(0, 10).map((p, i) => <div key={i} className="px-4 py-2 flex justify-between text-sm"><span className="font-semibold">{p.productName}</span><span className="text-amber-600 font-bold">{p.quantity} {p.unit}</span></div>)}</div></div>}
           {invData.expired?.length > 0 && <div className="bg-white rounded-xl border border-red-200 overflow-hidden"><div className="px-4 py-3 bg-red-50 border-b border-red-200"><h3 className="font-bold text-sm text-red-700">🚫 Expired ({invData.expired.length})</h3></div>
-            <div className="divide-y divide-gv-border">{invData.expired.slice(0, 10).map((p, i) => <div key={i} className="px-4 py-2 flex justify-between text-sm"><span className="font-semibold">{p.productName}</span><span className="text-red-600 text-xs">{new Date(p.expiryDate).toLocaleDateString()}</span></div>)}</div></div>}
+            <div className="divide-y divide-gv-border">{invData.expired.slice(0, 10).map((p, i) => <div key={i} className="px-4 py-2 flex justify-between text-sm"><span className="font-semibold">{p.productName}</span><span className="text-red-600 text-xs">{showDate(p.expiryDate)}</span></div>)}</div></div>}
         </div>}
       </div>}
 

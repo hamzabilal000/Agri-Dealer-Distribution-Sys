@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
+import { useDebounced } from '../utils/useDebounced.js'
+import ListLoading from '../components/ListLoading.jsx'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
@@ -13,6 +15,7 @@ export default function Customers() {
   const [list, setList] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const find = useDebounced(search)
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(empty)
@@ -24,9 +27,9 @@ export default function Customers() {
   const [deleteTarget, setDeleteTarget] = useState(null)
 
   const fetch = useCallback(async () => {
-    try { const { data } = await api.get('/customers', { params: { search } }); setList(data.customers) }
+    try { const { data } = await api.get('/customers', { params: { search: find } }); setList(data.customers) }
     catch { toast.error('Failed') } finally { setLoading(false) }
-  }, [search])
+  }, [find])
   useEffect(() => { fetch() }, [fetch])
 
   const handleSubmit = async (e) => {
@@ -61,7 +64,7 @@ export default function Customers() {
 
       <div className="relative max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customers..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
 
-      {loading ? <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-4 border-gv-primary border-t-transparent" /></div>
+      {loading ? <ListLoading />
       : list.length === 0 ? <div className="bg-white rounded-xl border border-gv-border p-12 text-center"><p className="text-gv-muted">No customers found.</p></div>
       : <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {list.map((c, i) => (
@@ -78,8 +81,8 @@ export default function Customers() {
               <div><p className="text-[10px] font-bold text-gv-muted uppercase">Outstanding</p><p className={`text-lg font-black ${c.outstandingBalance > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{fmt(c.outstandingBalance)}</p></div>
               <div className="flex items-center gap-1">
                 {c.outstandingBalance > 0 && <button onClick={() => { paymentId.renew(); setPayModal(c); setPayAmt('') }} className="p-2 rounded-lg hover:bg-emerald-50 text-emerald-600 transition-colors" title="Collect Payment"><HiOutlineCash className="w-4 h-4" /></button>}
-                <button onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
-                <button onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
+                <button title="Edit" onClick={() => handleEdit(c)} className="p-2 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"><HiOutlinePencil className="w-4 h-4" /></button>
+                <button title="Delete" onClick={() => setDeleteTarget(c)} className="p-2 rounded-lg hover:bg-red-50 text-red-500 transition-colors"><HiOutlineTrash className="w-4 h-4" /></button>
               </div>
             </div>
           </div>
