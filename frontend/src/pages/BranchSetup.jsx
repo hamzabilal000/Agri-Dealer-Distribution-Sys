@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
-import api from '../services/api.js'
+import api, { ONE_MINUTE } from '../services/api.js'
+import { newId, notSavedText } from '../utils/useFormId.js'
 import toast from 'react-hot-toast'
 import { HiOutlineOfficeBuilding, HiOutlineArrowRight } from 'react-icons/hi'
 
@@ -10,6 +11,7 @@ export default function BranchSetup() {
   const navigate = useNavigate()
   const [form, setForm] = useState({ name: '', code: '', address: '', phone: '', manager: '' })
   const [saving, setSaving] = useState(false)
+  const [requestId] = useState(newId) // this page makes one branch and is then left
   const [mounted, setMounted] = useState(false)
 
   useState(() => { setTimeout(() => setMounted(true), 100) })
@@ -19,14 +21,14 @@ export default function BranchSetup() {
     if (!form.name || !form.code) return toast.error('Branch name and code are required')
     setSaving(true)
     try {
-      const { data } = await api.post('/branches', form)
+      const { data } = await api.post('/branches', { ...form, requestId }, ONE_MINUTE)
       if (data.success) {
         toast.success('Branch created! Welcome to GreenVault.')
         selectBranch(data.branch)
         navigate('/')
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create branch')
+      toast.error(notSavedText(err))
     } finally {
       setSaving(false)
     }

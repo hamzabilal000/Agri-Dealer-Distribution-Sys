@@ -676,6 +676,54 @@ test('the same form never saves twice, one after another or at the same moment',
   }
 });
 
+test('a new company and a new branch are never made twice', async () => {
+  let n = 0;
+  const forms = [['/companies', 'companies', () => ({ name: 'Form company' })], ['/branches', 'branches', () => { n += 1; return { name: `Form branch ${n}`, code: `FB${n}` }; }]];
+  for (const [url, name, make] of forms) {
+    const before = await rows(name);
+    const body = { ...make(), requestId: randomUUID() };
+    const first = await call('POST', url, body);
+    assert.equal(first.status, 201, first.message);
+    assert.deepEqual(await call('POST', url, body), { ...first, alreadySaved: true });
+    assert.equal(await rows(name), before + 1);
+    const together = { ...make(), requestId: randomUUID() };
+    const answers = await Promise.all([1, 2, 3, 4, 5].map(() => call('POST', url, together)));
+    assert.equal(answers.filter((a) => a.status === 201 && !a.alreadySaved).length, 1, JSON.stringify(answers));
+    assert.equal(await rows(name), before + 2);
+    // A refused form can be corrected and sent again with the same id
+    const requestId = randomUUID();
+    assert.equal((await call('POST', url, { requestId })).status, 400);
+    assert.equal((await call('POST', url, { ...make(), requestId })).status, 201);
+  }
+  assert.equal((await call('POST', '/branches', { name: 'Form branch 1', code: 'OTHER', requestId: randomUUID() })).status, 409, 'the name is taken');
+});
+
+test('erasing a branch removes everything or nothing', async (t) => {
+  if (!(await hasTransactions())) return t.skip(NEEDS_REPLICA_SET);
+  const admin = mongoose.connection.db.admin();
+  const branch = (await call('POST', '/branches', { name: 'Erase me', code: 'ERS' })).branch._id;
+  const co = (await call('POST', '/companies', { name: 'Erase company' }, branch)).company._id;
+  const customer = (await call('POST', '/customers', { name: 'Erase customer' }, branch)).customer._id;
+  const id = (await call('POST', '/inventory', { company: co, productName: 'Erase item', quantity: 50, purchasePricePerUnit: 10, salePricePerUnit: 20, unit: 'bottles' }, branch)).item._id;
+  assert.equal((await call('POST', '/sales', { customer, items: line(id), paymentMode: 'partial', paidAmount: 10 }, branch)).status, 201);
+  assert.equal((await call('POST', '/purchases', { company: co, paymentMode: 'credit', items: [{ inventory: id, quantity: 5, purchasePrice: 10 }] }, branch)).status, 201);
+  assert.equal((await call('POST', '/branches/transfers', { sourceBranch: branch, destinationBranch: branchA, items: line(id) }, branch)).status, 201);
+  const before = await everything();
+  const erase = () => call('DELETE', `/branches/${branch}/hard`, { name: 'Erase me' });
+  for (let step = 0; step < 11; step++) { // 9 kinds of records, the transfers and the branch itself
+    try {
+      await admin.command({ configureFailPoint: 'failCommand', mode: { skip: step }, data: { failCommands: ['delete'], errorCode: 8 } });
+    } catch { return t.skip('start mongod with --setParameter enableTestCommands=1 for this test'); }
+    const result = await erase();
+    await admin.command({ configureFailPoint: 'failCommand', mode: 'off' });
+    assert.equal(result.status, 500, `step ${step} was refused`);
+    assert.deepEqual(await everything(), before, `something changed although step ${step} failed`);
+  }
+  assert.equal((await erase()).status, 200);
+  for (const name of ['inventories', 'companies', 'customers', 'sales', 'purchases', 'payables', 'stocklogs', 'cashbook']) assert.equal(await rows(name, { branchId: oid(branch) }), 0, name);
+  assert.deepEqual([await rows('branches', { _id: oid(branch) }), await rows('stock_transfers', { sourceBranch: oid(branch) })], [0, 0]);
+});
+
 test('a refused form can be sent again with the same id, and a wrong id is refused', async () => {
   const id = await addItem('Refused form', 5);
   const requestId = randomUUID();

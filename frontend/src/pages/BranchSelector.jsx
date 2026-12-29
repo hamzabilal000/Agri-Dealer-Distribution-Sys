@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api, { ONE_MINUTE } from '../services/api.js'
 import toast from 'react-hot-toast'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import { HiOutlineOfficeBuilding, HiOutlinePlus, HiOutlineCheck, HiOutlineX } from 'react-icons/hi'
 
 export default function BranchSelector() {
@@ -13,6 +14,7 @@ export default function BranchSelector() {
   const [showAddForm, setShowAddForm] = useState(false)
   const [newBranch, setNewBranch] = useState({ name: '', code: '', address: '', phone: '', manager: '' })
   const [saving, setSaving] = useState(false)
+  const newBranchId = useFormId()
 
   useEffect(() => {
     fetchBranches()
@@ -48,13 +50,13 @@ export default function BranchSelector() {
     if (!newBranch.name || !newBranch.code) return toast.error('Branch name and code are required')
     setSaving(true)
     try {
-      await api.post('/branches', newBranch)
-      toast.success('Branch added!')
+      const { data } = await api.post('/branches', { ...newBranch, requestId: newBranchId.get() }, ONE_MINUTE)
+      toast.success(savedText(data, 'Branch added!'))
       setShowAddForm(false)
       setNewBranch({ name: '', code: '', address: '', phone: '', manager: '' })
       fetchBranches()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Error creating branch')
+      toast.error(notSavedText(err))
     } finally {
       setSaving(false)
     }
@@ -202,7 +204,7 @@ export default function BranchSelector() {
         }}>
           {!showAddForm ? (
             <button
-              onClick={() => setShowAddForm(true)}
+              onClick={() => { newBranchId.renew(); setShowAddForm(true) }}
               style={{
                 width: '100%', padding: '16px', borderRadius: '16px', border: '2px dashed rgba(255,255,255,0.2)',
                 background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.6)',

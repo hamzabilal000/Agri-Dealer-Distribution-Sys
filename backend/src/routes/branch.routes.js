@@ -7,7 +7,7 @@ router.use(protect);
 // Branch CRUD
 router.get('/names', c.getBranchNames);
 router.get('/', c.getBranches);
-router.post('/', c.createBranch);
+router.post('/', onlyOnce, c.createBranch);
 router.put('/:id', c.updateBranch);
 router.delete('/:id', c.deleteBranch);
 router.delete('/:id/hard', c.hardDeleteBranch);

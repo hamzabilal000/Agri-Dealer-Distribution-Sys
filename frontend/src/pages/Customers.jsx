@@ -24,6 +24,7 @@ export default function Customers() {
   const [payAmt, setPayAmt] = useState('')
   const [payMode, setPayMode] = useState('cash')
   const paymentId = useFormId()
+  const customerId = useFormId()
   const [deleteTarget, setDeleteTarget] = useState(null)
 
   const fetch = useCallback(async () => {
@@ -37,9 +38,9 @@ export default function Customers() {
     setSaving(true)
     try {
       if (editing) { await api.put(`/customers/${editing}`, form); toast.success('Updated') }
-      else { await api.post('/customers', form); toast.success('Added') }
+      else { const { data } = await api.post('/customers', { ...form, requestId: customerId.get() }, ONE_MINUTE); toast.success(savedText(data, 'Added')) }
       setShowModal(false); setForm(empty); setEditing(null); fetch()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') } finally { setSaving(false) }
+    } catch (err) { toast.error(editing ? err.response?.data?.message || 'Error' : notSavedText(err)) } finally { setSaving(false) }
   }
 
   const handleEdit = (c) => { setForm({ name: c.name, phone: c.phone||'', email: c.email||'', address: c.address||'', cnic: c.cnic||'', type: c.type||'regular', creditLimit: c.creditLimit||'', notes: c.notes||'' }); setEditing(c._id); setShowModal(true) }
@@ -59,7 +60,7 @@ export default function Customers() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-black text-gv-text flex items-center gap-3"><HiOutlineUsers className="w-7 h-7 text-gv-accent" />Customers</h1><p className="text-sm text-gv-muted">Manage customers & credit balances</p></div>
-        <button onClick={() => { setForm(empty); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />Add Customer</button>
+        <button onClick={() => { customerId.renew(); setForm(empty); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition shadow-lg shadow-gv-primary/20"><HiOutlinePlus className="w-5 h-5" />Add Customer</button>
       </div>
 
       <div className="relative max-w-md"><HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-gv-muted" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customers..." className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-gv-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30" /></div>
