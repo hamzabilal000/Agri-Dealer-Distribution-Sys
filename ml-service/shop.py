@@ -68,6 +68,7 @@ class Shop:
     not_changed: str = ""                                      # said when a price for one customer did not become a shop price
     treated: str = ""                                          # our own sentence for the medicine card
     photo_said: str = ""                                        # what the photo models said, only for the shop's own list of questions
+    not_known: str = ""                                         # a word we do not know, only for the shop's own list of questions
     learned: dict[str, str] | None = None                      # a new word and what the user said it means
     # What goes back to the screen
     cards: list[dict[str, Any]] = field(default_factory=list)
@@ -165,6 +166,7 @@ class Shop:
             self.asked = self.say(f"ask_{kind}", crop=crop_l)
         elif word:
             self.asked = self.say("ask_unknown", word=word, crop=crop_l)
+            self.not_known = word
         else:
             self.asked = self.say("ask_problem_photo" if photo else "ask_problem", crop=crop_l)
         return self.asked

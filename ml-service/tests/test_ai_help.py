@@ -611,8 +611,11 @@ def test_tela_with_a_name_or_on_wheat_needs_no_question():
 
 
 def test_list_of_questions_gets_what_it_needs(monkeypatch):
-    assert ask("kpas pe sfed mkhi")["log"] == {"answered": True, "photo": ""}
+    assert ask("kpas pe sfed mkhi")["log"] == {"answered": True, "photo": "", "word": ""}
     assert ask("qwrt zxcv")["log"]["answered"] is False
+    # A word it does not know is the most useful one for the owner to see
+    log = ask("makki mein zurgoo hai")["log"]
+    assert log["answered"] is False and log["word"] == "zurgoo"
     seen = ask("cotton", image=picture())["log"]
     assert "Photo model: Cotton" in seen["photo"] and "Result:" in seen["photo"]
     # With Gemini: both opinions are written down, and the answer is the same as before

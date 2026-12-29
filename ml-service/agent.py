@@ -612,9 +612,10 @@ NO_ANSWER = ("unclear", "unknown_problem", "bad_photo", "broken_photo")
 
 
 def finish(shop: Shop, reply: str, mode: str) -> dict[str, Any]:
+    word = shop.not_known if shop.not_known and shop.not_known in reply else ""
     return {
         "reply": reply, "lang": shop.lang, "cards": shop.cards, "actions": shop.actions, "chips": shop.chips,
         "state": shop.state, "mode": mode, "learned": shop.learned,
         # Only for the shop's own list of questions. The backend takes it out before the screen gets the answer.
-        "log": {"answered": reply not in [shop.say(k) for k in NO_ANSWER], "photo": shop.photo_said},
+        "log": {"answered": not word and reply not in [shop.say(k) for k in NO_ANSWER], "photo": shop.photo_said, "word": word},
     }

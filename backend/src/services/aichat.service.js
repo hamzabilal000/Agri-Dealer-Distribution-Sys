@@ -12,7 +12,8 @@ function facts(answer, photo) {
   const treatment = cards.find((c) => c.type === 'treatment');
   const check = cards.find((c) => c.type === 'check');
   // `state` also remembers older questions. It counts only when this answer has the card or the buttons for it.
-  const waiting = log.answered === false ? '' : state.waiting;
+  // With a word it does not know, the crop is right and it asks back, but it still has no answer.
+  const waiting = log.answered === false && !log.word ? '' : state.waiting;
   const about = check ? state.pending || {} : treatment || photo || (chips.length && IN_CROP.includes(waiting)) ? state : {};
   const asks = (waiting || log.answered === false) && (chips.length > 0 || /[?؟]\s*$/.test(answer.reply || ''));
   return {
