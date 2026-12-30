@@ -6,6 +6,7 @@ import api from '../services/api.js'
 import PageLoading from './PageLoading.jsx'
 import { usePhoneTables } from '../utils/usePhoneTables.js'
 import { loadOtherPages } from '../utils/lazyPage.js'
+import { useNewVersion } from '../utils/useNewVersion.js'
 
 const navGroups = [
   { items: [{ to: '/', icon: HiOutlineHome, label: 'Home', end: true }] },
@@ -70,6 +71,7 @@ export default function Layout() {
 
   const mainRef = useRef(null)
   usePhoneTables(mainRef)
+  useNewVersion(pathname)
   useEffect(() => loadOtherPages(), [])
 
   const toggleSmall = () => {
@@ -97,12 +99,6 @@ export default function Layout() {
     <div className="flex h-dvh overflow-hidden bg-gv-bg">
       {/* Sidebar */}
       <aside id="menu" className={`fixed inset-y-0 left-0 z-50 w-60 flex-shrink-0 bg-gv-primary transform transition-[transform,width] duration-300 ease-in-out lg:translate-x-0 lg:relative lg:inset-auto ${small ? 'menu-small lg:w-16' : ''} ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        {/* The round button on the edge, only on a computer */}
-        <button type="button" onClick={toggleSmall} aria-controls="menu" aria-expanded={!small} aria-label={small ? 'Show the full menu' : 'Make the menu small'}
-          className={`menu-button hidden lg:flex ${newButton ? 'menu-button-new' : ''}`}>
-          <HiChevronLeft className="w-[18px] h-[18px]" />
-          <span aria-hidden="true" className="menu-button-name">{small ? 'Open menu' : 'Close menu'}</span>
-        </button>
         <div className="flex flex-col h-full overflow-hidden">
           {/* Brand */}
           <div className="px-3.5 py-3.5" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
@@ -186,6 +182,12 @@ export default function Layout() {
       <div className="flex-1 flex flex-col min-w-0 h-full">
         <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-xl border-b border-gv-border px-4 sm:px-6 py-2 lg:py-3 flex items-center justify-between">
           <button type="button" onClick={() => setSidebarOpen(true)} aria-controls="menu" aria-label="Menu" className="lg:hidden p-2 rounded-lg hover:bg-gv-bg transition-colors"><HiOutlineMenu className="w-6 h-6" /></button>
+          {/* On a computer the same place has the round button for the menu size */}
+          <button type="button" onClick={toggleSmall} aria-controls="menu" aria-expanded={!small} aria-label={small ? 'Show the full menu' : 'Make the menu small'}
+            className={`round-button menu-button hidden lg:flex ${newButton ? 'menu-button-new' : ''}`}>
+            <HiChevronLeft className="w-5 h-5" />
+            <span aria-hidden="true" className="menu-button-name">{small ? 'Open menu' : 'Close menu'}</span>
+          </button>
           <div className="flex items-center gap-3 ml-auto">
             {branch && (
               <span style={{
@@ -196,8 +198,8 @@ export default function Layout() {
                 📍 {branch.name}
               </span>
             )}
-            <NavLink to="/alerts" className="relative p-2 rounded-lg hover:bg-gv-bg transition-colors">
-              <HiOutlineBell className="w-5 h-5 text-gv-muted" />
+            <NavLink to="/alerts" aria-label={unread > 0 ? `Alerts: ${unread} new` : 'Alerts'} className="round-button relative flex">
+              <HiOutlineBell className="w-5 h-5" />
               {unread > 0 && <span key={unread} className="badge-pop absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">{unread > 9 ? '9+' : unread}</span>}
             </NavLink>
           </div>
