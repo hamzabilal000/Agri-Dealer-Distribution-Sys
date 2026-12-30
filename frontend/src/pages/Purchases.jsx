@@ -9,7 +9,7 @@ import SaleLines from '../components/SaleLines.jsx'
 import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import ReturnModal, { OldReturns } from '../components/ReturnModal.jsx'
 import { hasSomethingToReturn, purchaseDue, returnedValue } from '../utils/returns.js'
-import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye, HiOutlinePrinter } from 'react-icons/hi'
+import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineShoppingCart, HiOutlineCash, HiOutlineEye, HiOutlinePrinter, HiOutlineReply } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -97,7 +97,7 @@ export default function Purchases() {
             <td className="px-4 py-3"><div className="flex gap-0.5">
               <button onClick={async () => { const { data } = await api.get(`/purchases/${p._id}`); setViewPO(data.purchase) }} title="View" className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600"><HiOutlineEye className="w-4 h-4" /></button>
               {(p.status === 'pending' || p.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(p); setPayAmt('') }} title="Pay" className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600"><HiOutlineCash className="w-4 h-4" /></button>}
-              {hasSomethingToReturn(p) && <button onClick={() => setReturnOf(p)} className="px-2 py-1 rounded-lg hover:bg-gv-bg text-gv-primary text-xs font-bold">Return</button>}
+              {hasSomethingToReturn(p) && <button onClick={() => setReturnOf(p)} title="Return" className="inline-flex items-center gap-1 p-1.5 rounded-lg hover:bg-violet-50 text-violet-600 text-xs font-bold"><HiOutlineReply className="w-4 h-4" /><span className="max-md:hidden">Return</span></button>}
             </div></td></tr>))}</tbody>
       </table></div></div>}
 
