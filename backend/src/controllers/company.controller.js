@@ -2,6 +2,8 @@ const Company = require('../models/Company');
 const path = require('path');
 const fs = require('fs');
 const { escapeRegex } = require('../utils/text');
+const { saveAll } = require('../utils/transaction');
+const { sendErrorOnce } = require('../utils/savedRequest');
 
 // @desc    Get all companies
 // @route   GET /api/companies
@@ -60,14 +62,14 @@ exports.getCompany = async (req, res) => {
 exports.createCompany = async (req, res) => {
   try {
     if (req.branchId) req.body.branchId = req.branchId;
-    const company = await Company.create(req.body);
-    res.status(201).json({
+    const answer = await saveAll(async () => ({
       success: true,
       message: 'Company created successfully.',
-      company,
-    });
+      company: await Company.create(req.body),
+    }), { once: req.form, status: 201 });
+    res.status(201).json(answer);
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    await sendErrorOnce(req, res, error);
   }
 };
 

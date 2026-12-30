@@ -14,6 +14,7 @@ load_dotenv()
 
 from agent import api_key, model_names, run_turn  # noqa: E402  (needs the .env values)
 from shop import Shop  # noqa: E402
+from version import VERSION  # noqa: E402
 from vision import vision_classifier  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -25,7 +26,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Vehari Zarai Corp: AI Help service", version="3.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Vehari Zarai Corp: AI Help service", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def only_backend(request: Request, x_service_key: str = Header(default="")) -> None:
@@ -56,7 +57,7 @@ class ChatRequest(BaseModel):
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "vision_loaded": vision_classifier.is_loaded}
+    return {"status": "ok", "version": VERSION, "vision_loaded": vision_classifier.is_loaded}
 
 
 @app.get("/info", dependencies=[Depends(only_backend)])

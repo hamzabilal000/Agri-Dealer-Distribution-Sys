@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import api, { ONE_MINUTE } from '../services/api.js'
 import { useDebounced } from '../utils/useDebounced.js'
 import ListLoading from '../components/ListLoading.jsx'
+import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import toast from 'react-hot-toast'
 import Modal from '../components/Modal.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
@@ -16,6 +17,7 @@ export default function Companies() {
   const find = useDebounced(search)
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
+  const companyId = useFormId()
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   const [uploadModal, setUploadModal] = useState(null)
@@ -42,11 +44,11 @@ export default function Companies() {
         await api.put(`/companies/${editing}`, form)
         toast.success('Company updated')
       } else {
-        await api.post('/companies', form)
-        toast.success('Company added')
+        const { data } = await api.post('/companies', { ...form, requestId: companyId.get() }, ONE_MINUTE)
+        toast.success(savedText(data, 'Company added'))
       }
       setShowModal(false); setForm(emptyForm); setEditing(null); fetchCompanies()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error saving company') }
+    } catch (err) { toast.error(editing ? err.response?.data?.message || 'Error saving company' : notSavedText(err)) }
     finally { setSaving(false) }
   }
 
@@ -75,7 +77,7 @@ export default function Companies() {
           <h1 className="text-2xl font-black text-gv-text">Companies</h1>
           <p className="text-sm text-gv-muted">Manage companies & dealerships</p>
         </div>
-        <button onClick={() => { setForm(emptyForm); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition-colors shadow-lg shadow-gv-primary/20">
+        <button onClick={() => { companyId.renew(); setForm(emptyForm); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-5 py-2.5 bg-gv-primary text-white rounded-xl font-semibold text-sm hover:bg-gv-primary-dark transition-colors shadow-lg shadow-gv-primary/20">
           <HiOutlinePlus className="w-5 h-5" /> Add Company
         </button>
       </div>

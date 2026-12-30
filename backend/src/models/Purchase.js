@@ -101,7 +101,7 @@ const purchaseSchema = new mongoose.Schema(
 // Virtual: remainingAmount
 purchaseSchema.virtual('remainingAmount').get(function () {
   const returned = (this.returns || []).reduce((s, r) => s + (r.totalReturnAmount || 0), 0);
-  return Math.max(0, this.totalAmount - this.discountAmount - returned - this.paidAmount);
+  return Math.max(0, Math.round((this.totalAmount - this.discountAmount - returned - this.paidAmount) * 100) / 100);
 });
 
 purchaseSchema.set('toJSON', { virtuals: true });

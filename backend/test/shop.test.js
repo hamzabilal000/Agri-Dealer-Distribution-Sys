@@ -390,11 +390,15 @@ const ACTIONS = {
   'sale delete': { last: 'cashbook', make: async (id, customer) => ['DELETE', `/sales/${(await sell(line(id), { customer })).sale._id}`] },
   'sale payment': { last: 'cashbook', make: async (id, customer) => ['POST', `/sales/${await creditSale(id, customer)}/pay`, { amount: 500 }] },
   'sale return': { last: 'cashbook', make: async (id, customer) => ['POST', `/sales/${(await sell(line(id), { customer })).sale._id}/return`, { items: line(id, 1) }] },
+  'sale return, udhaar and cash back': {
+    last: 'cashbook',
+    make: async (id, customer) => ['POST', `/sales/${(await sell(line(id), { customer, paymentMode: 'partial', paidAmount: 5000 })).sale._id}/return`, { items: line(id, 3), reason: 'Wrong item' }],
+  },
   'purchase, cash': { last: 'cashbook', make: (id) => ['POST', '/purchases', { company, paymentMode: 'cash', items: [{ inventory: id, quantity: 5, purchasePrice: 1000 }] }] },
   'purchase, credit': { last: 'stocklogs', make: (id) => ['POST', '/purchases', { company, paymentMode: 'credit', items: [{ inventory: id, quantity: 5, purchasePrice: 1000 }] }] },
   'purchase payment': { last: 'cashbook', make: async (id) => ['POST', `/purchases/${(await buy(id, 'credit')).purchase._id}/pay`, { amount: 700 }] },
-  'purchase return, cash': { last: 'purchases', make: async (id) => ['POST', `/purchases/${(await buy(id, 'cash')).purchase._id}/return`, { items: line(id, 2) }] },
-  'purchase return, credit': { last: 'purchases', make: async (id) => ['POST', `/purchases/${(await buy(id, 'credit')).purchase._id}/return`, { items: line(id, 2) }] },
+  'purchase return, cash': { last: 'cashbook', make: async (id) => ['POST', `/purchases/${(await buy(id, 'cash')).purchase._id}/return`, { items: line(id, 2) }] },
+  'purchase return, credit': { last: 'payables', make: async (id) => ['POST', `/purchases/${(await buy(id, 'credit')).purchase._id}/return`, { items: line(id, 2) }] },
   'bill to pay payment': { last: 'cashbook', make: async (id) => ['POST', `/payables/${(await buy(id, 'credit')).purchase.payable}/pay`, { paidAmount: 700 }] },
   'customer payment on two bills': {
     last: 'notifications',
@@ -444,6 +448,140 @@ test('when any step of an action fails, nothing at all is changed', async (t) =>
       assert.ok(failedAt.length >= 2, `${name}: changes more than one place`);
     });
   }
+});
+
+// ── Returns. Every number here was worked out by hand. ──
+const L = (inventory, quantity, price, discountPerUnit = 0) => ({ inventory, quantity, salePricePerUnit: price, purchasePrice: price, discountPerUnit });
+const N = (value, owesLess, cash, bank) => ({ value, owesLess, cash, bank });
+// pay: paid later. back: each return as [[line of the bill, quantity]] or the error. bill: [total, paid, status, due] after all returns.
+// drawer: what the returns did to today's cash. left: stock after all returns; it starts at 100.
+const SALE_RETURNS = {
+  // 5 x 100 - 50 = 450, so one is really 90
+  'discount on the bill': { items: [[5, 100]], extra: { discountAmount: 50 }, back: [[[[0, 2]], N(180, 0, 180, 0)], [[[0, 3]], N(270, 0, 270, 0)]], bill: [0, 0, 'returned', 0], drawer: -450, left: 100 },
+  // 4 x (100 - 10) = 360 - 36 = 324, so one is 81
+  'discount per unit and on the bill': { items: [[4, 100, 10]], extra: { discountAmount: 36 }, back: [[[[0, 1]], N(81, 0, 81, 0)]], bill: [243, 243, 'paid', 0], drawer: -81, left: 97 },
+  'full udhaar': { items: [[5, 100]], extra: { paymentMode: 'credit' }, back: [[[[0, 2]], N(200, 200, 0, 0)]], bill: [300, 0, 'credit', 300], drawer: 0, left: 97 },
+  // 500, paid 300, owes 200. First return 100: owes 100. Second 200: owes 0 and gets 100
+  'part paid, two returns': { items: [[5, 100]], extra: { paymentMode: 'partial', paidAmount: 300 }, back: [[[[0, 1]], N(100, 100, 0, 0)], [[[0, 2]], N(200, 100, 100, 0)]], bill: [200, 200, 'paid', 0], drawer: -100, left: 98 },
+  'paid by bank': { items: [[5, 100]], extra: { paymentMode: 'bank_transfer' }, back: [[[[0, 2]], N(200, 0, 0, 200)]], bill: [300, 300, 'paid', 0], drawer: 0, left: 97 },
+  'udhaar, paid later by bank': { items: [[5, 100]], extra: { paymentMode: 'credit' }, pay: [500, 'bank_transfer'], back: [[[[0, 2]], N(200, 0, 0, 200)]], bill: [300, 300, 'paid', 0], drawer: 0, left: 97 },
+  // 100 cash and 400 bank. 300 goes back: the 100 cash first, then 200 by bank. The next 200 is all bank.
+  'cash and bank on one bill': { items: [[5, 100]], extra: { paymentMode: 'partial', paidAmount: 100 }, pay: [400, 'bank_transfer'], back: [[[[0, 3]], N(300, 0, 100, 200)], [[[0, 2]], N(200, 0, 0, 200)]], bill: [0, 0, 'returned', 0], drawer: -100, left: 100 },
+  // 3 x 100 - 200 = 100
+  'the last paisa': { items: [[3, 100]], extra: { discountAmount: 200 }, back: [[[[0, 1]], N(33.33, 0, 33.33, 0)], [[[0, 1]], N(33.33, 0, 33.33, 0)], [[[0, 1]], N(33.34, 0, 33.34, 0)]], bill: [0, 0, 'returned', 0], drawer: -100, left: 100 },
+  // 2 x 100 + 3 x 90 = 470
+  'the same product twice': { items: [[2, 100], [3, 90]], back: [[[[1, 1]], N(90, 0, 90, 0)], [[[0, 2], [1, 1]], N(290, 0, 290, 0)], [[[0, 1]], /up to 0 of/], [[[1, 2]], /up to 1 of/]], bill: [90, 90, 'paid', 0], drawer: -380, left: 99 },
+  'small quantities': { items: [[0.3, 100]], back: [[[[0, 0.1]], N(10, 0, 10, 0)], [[[0, 0.2]], N(20, 0, 20, 0)]], bill: [0, 0, 'returned', 0], drawer: -30, left: 100 },
+  'more than was sold': { items: [[2, 100]], back: [[[[0, 3]], /up to 2 of/], [[[0, 1], [0, 1], [0, 1]], /up to 0 of/], [[[0, -1]], /up to 2 of/], [[], /items required/]], bill: [200, 200, 'paid', 0], drawer: 0, left: 98 },
+};
+const PURCHASE_RETURNS = {
+  'discount on the bill': { items: [[5, 100]], extra: { discountAmount: 50 }, back: [[[[0, 2]], N(180, 0, 180, 0)], [[[0, 3]], N(270, 0, 270, 0)]], bill: [0, 0, 'returned', 0], drawer: 450, left: 100 },
+  'full udhaar': { items: [[5, 100]], extra: { paymentMode: 'credit' }, back: [[[[0, 2]], N(200, 200, 0, 0)]], bill: [300, 0, 'pending', 300], drawer: 0, left: 103 },
+  // 500, paid 400, we owe 100. 200 goes back: we owe 0 and get 100
+  'part paid, two returns': { items: [[5, 100]], extra: { paymentMode: 'credit' }, pay: [400, 'cash'], back: [[[[0, 2]], N(200, 100, 100, 0)], [[[0, 3]], N(300, 0, 300, 0)]], bill: [0, 0, 'returned', 0], drawer: 400, left: 100 },
+  'paid by bank': { items: [[5, 100]], extra: { paymentMode: 'bank_transfer' }, back: [[[[0, 2]], N(200, 0, 0, 200)]], bill: [300, 300, 'paid', 0], drawer: 0, left: 103 },
+  'udhaar, paid later by bank': { items: [[5, 100]], extra: { paymentMode: 'credit' }, pay: [500, 'bank_transfer'], back: [[[[0, 2]], N(200, 0, 0, 200)]], bill: [300, 300, 'paid', 0], drawer: 0, left: 103 },
+  // 3 x 100 - 100 = 200
+  'the last paisa': { items: [[3, 100]], extra: { discountAmount: 100 }, back: [[[[0, 1]], N(66.67, 0, 66.67, 0)], [[[0, 1]], N(66.67, 0, 66.67, 0)], [[[0, 1]], N(66.66, 0, 66.66, 0)]], bill: [0, 0, 'returned', 0], drawer: 200, left: 100 },
+  'the last paisa, udhaar': { items: [[3, 100]], extra: { discountAmount: 200, paymentMode: 'credit' }, back: [[[[0, 1]], N(33.33, 33.33, 0, 0)], [[[0, 1]], N(33.33, 33.33, 0, 0)]], bill: [33.34, 0, 'pending', 33.34], drawer: 0, left: 101 },
+  'the same product twice': { items: [[2, 100], [3, 90]], back: [[[[0, 2]], N(200, 0, 200, 0)], [[[1, 1]], N(90, 0, 90, 0)]], bill: [180, 180, 'paid', 0], drawer: 290, left: 102 },
+  'small quantities, nothing else in stock': { start: 0, items: [[0.3, 100]], back: [[[[0, 0.1]], N(10, 0, 10, 0)], [[[0, 0.2]], N(20, 0, 20, 0)]], bill: [0, 0, 'returned', 0], drawer: 30, left: 0 },
+  'goods already sold': { start: 0, items: [[5, 100]], sold: 4, back: [[[[0, 2]], /Insufficient stock .* Available: 1/], [[[0, 1]], N(100, 0, 100, 0)]], bill: [400, 400, 'paid', 0], drawer: 100, left: 0 },
+};
+const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${what}: ${a}, by hand ${b}`);
+
+for (const [kind, cases] of [['sale', SALE_RETURNS], ['purchase', PURCHASE_RETURNS]]) {
+  test(`${kind} returns: bill, khata, cash and stock are as worked out by hand, and the box shows the same`, async (t) => {
+    for (const [name, c] of Object.entries(cases)) {
+      await t.test(name, async () => {
+        const id = await addItem(`${kind} return ${name}`, c.start ?? 100);
+        const customer = await addCustomer(`${kind} return ${name}`);
+        const url = `/${kind}s`;
+        const items = c.items.map(([quantity, price, less]) => L(id, quantity, price, less));
+        const made = await call('POST', url, { ...(kind === 'sale' ? { customer } : { company }), paymentMode: 'cash', items, ...c.extra });
+        assert.equal(made.status, 201, made.message);
+        let bill = made[kind];
+        if (c.pay) assert.equal((await call('POST', `${url}/${bill._id}/pay`, { amount: c.pay[0], mode: c.pay[1] })).status, 200);
+        if (c.sold) await sell(line(id, c.sold));
+        const ids = bill.items.map((i) => i._id);
+        const drawer = await cash();
+
+        for (const [take, want] of c.back) {
+          const body = { items: take.map(([row, quantity]) => ({ line: ids[row], quantity })), reason: 'Test' };
+          const before = await everything();
+          const shown = await call('POST', `${url}/${bill._id}/return/preview`, body);
+          assert.deepEqual(await everything(), before, 'the preview saves nothing');
+          const saved = await call('POST', `${url}/${bill._id}/return`, { ...body, shown: shown.effect });
+          if (want instanceof RegExp) {
+            for (const answer of [shown, saved]) { assert.equal(answer.status, 400); assert.match(answer.message, want); }
+            assert.deepEqual(await everything(), before, 'a refused return changes nothing');
+            continue;
+          }
+          assert.equal(saved.status, 200, saved.message);
+          const { value, owesLess, cash: money, bank, stock: moved } = shown.effect;
+          assert.deepEqual({ value, owesLess, cash: money, bank }, want);
+          assert.deepEqual(saved.effect, shown.effect, 'the box showed what was saved');
+          assert.equal(moved.length, 1);
+          near(await stock(id), moved[0].to, 'stock in the box');
+          bill = saved[kind];
+          const last = bill.returns.at(-1);
+          assert.equal(last.totalReturnAmount, value);
+          near(last.items.reduce((s, i) => s + (i.lineTotal ?? i.totalPrice), 0), value, 'the lines of the return');
+        }
+
+        const returned = bill.returns.reduce((s, r) => s + r.totalReturnAmount, 0);
+        const total = kind === 'sale' ? bill.totalAmount : bill.totalAmount - bill.discountAmount - returned;
+        const [wantTotal, wantPaid, status, due] = c.bill;
+        near(total, wantTotal, 'bill');
+        assert.deepEqual([bill.paidAmount, bill.status, bill.remainingAmount], [wantPaid, status, due]);
+        near((await cash()) - drawer, c.drawer, 'cash');
+        near(await stock(id), c.left, 'stock');
+        if (kind === 'sale') {
+          near((await call('GET', `/customers/${customer}`)).customer.outstandingBalance, due, 'khata');
+          near((await call('GET', `/accounts/customer-ledger/${customer}`)).entries.at(-1).runningBalance, due, 'ledger');
+        } else if (bill.payable) {
+          const toPay = (await call('GET', '/payables')).payables.find((p) => p._id === bill.payable);
+          near(toPay.amount - toPay.paidAmount, due, 'bills to pay');
+        }
+      });
+    }
+  });
+}
+
+test('people who return the same item at the same moment never return more than the bill has', async () => {
+  for (const [url, make] of [['/sales', async (id) => (await sell(line(id, 5))).sale._id], ['/purchases', async (id) => (await buy(id, 'cash')).purchase._id]]) {
+    const id = await addItem(`Rush return ${url}`, 50);
+    const bill = await make(id);
+    const held = await stock(id);
+    const drawer = await cash();
+    // 6 people want 2 each, but the bill has 5: two of them can get it
+    const answers = await Promise.all(Array.from({ length: 6 }, () => call('POST', `${url}/${bill}/return`, { items: line(id, 2), requestId: randomUUID() })));
+    const good = answers.filter((a) => a.status === 200);
+    assert.ok(good.length >= 1 && good.length <= 2 && answers.every((a) => [200, 400, 409, 503].includes(a.status)), JSON.stringify(answers.map((a) => [a.status, a.message])));
+    if (await hasTransactions()) assert.equal(good.length, 2);
+    const after = await call('GET', `${url}/${bill}`);
+    const saved = after.sale || after.purchase;
+    assert.equal(saved.items[0].returnedQuantity, good.length * 2);
+    assert.equal(saved.returns.length, good.length);
+    assert.equal(await stock(id), held + (url === '/sales' ? 1 : -1) * good.length * 2);
+    near((await cash()) - drawer, (url === '/sales' ? -1 : 1) * good.reduce((s, a) => s + a.effect.value, 0), 'cash');
+  }
+});
+
+test('a return is not saved with other numbers than the box showed', async () => {
+  const id = await addItem('Changed bill', 50);
+  const { sale } = await sell(line(id, 4), { paymentMode: 'credit' });
+  const body = { items: line(id, 1) };
+  const { effect: shown } = await call('POST', `/sales/${sale._id}/return/preview`, body);
+  assert.deepEqual([shown.owesLess > 0, shown.cash], [true, 0]);
+  await call('POST', `/sales/${sale._id}/pay`, { amount: sale.totalAmount }); // somebody else collects the udhaar
+  const requestId = randomUUID();
+  const refused = await call('POST', `/sales/${sale._id}/return`, { ...body, shown, requestId });
+  assert.equal(refused.status, 409);
+  assert.equal(await stock(id), 46);
+  const { effect: now } = await call('POST', `/sales/${sale._id}/return/preview`, body);
+  assert.deepEqual([now.owesLess, now.cash], [0, now.value]);
+  assert.equal((await call('POST', `/sales/${sale._id}/return`, { ...body, shown: now, requestId })).status, 200);
 });
 
 test('20 sales at the same moment with 10 in stock: 10 save, khata and cash match', async () => {
@@ -536,6 +674,54 @@ test('the same form never saves twice, one after another or at the same moment',
       assert.deepEqual(want ? added : added.slice(0, 4), want ? [...expected, 0, 0, 0, 0].slice(0, 8).map((n, i) => (name.endsWith('return') && i === 4 ? 1 : n)) : expected);
     });
   }
+});
+
+test('a new company and a new branch are never made twice', async () => {
+  let n = 0;
+  const forms = [['/companies', 'companies', () => ({ name: 'Form company' })], ['/branches', 'branches', () => { n += 1; return { name: `Form branch ${n}`, code: `FB${n}` }; }]];
+  for (const [url, name, make] of forms) {
+    const before = await rows(name);
+    const body = { ...make(), requestId: randomUUID() };
+    const first = await call('POST', url, body);
+    assert.equal(first.status, 201, first.message);
+    assert.deepEqual(await call('POST', url, body), { ...first, alreadySaved: true });
+    assert.equal(await rows(name), before + 1);
+    const together = { ...make(), requestId: randomUUID() };
+    const answers = await Promise.all([1, 2, 3, 4, 5].map(() => call('POST', url, together)));
+    assert.equal(answers.filter((a) => a.status === 201 && !a.alreadySaved).length, 1, JSON.stringify(answers));
+    assert.equal(await rows(name), before + 2);
+    // A refused form can be corrected and sent again with the same id
+    const requestId = randomUUID();
+    assert.equal((await call('POST', url, { requestId })).status, 400);
+    assert.equal((await call('POST', url, { ...make(), requestId })).status, 201);
+  }
+  assert.equal((await call('POST', '/branches', { name: 'Form branch 1', code: 'OTHER', requestId: randomUUID() })).status, 409, 'the name is taken');
+});
+
+test('erasing a branch removes everything or nothing', async (t) => {
+  if (!(await hasTransactions())) return t.skip(NEEDS_REPLICA_SET);
+  const admin = mongoose.connection.db.admin();
+  const branch = (await call('POST', '/branches', { name: 'Erase me', code: 'ERS' })).branch._id;
+  const co = (await call('POST', '/companies', { name: 'Erase company' }, branch)).company._id;
+  const customer = (await call('POST', '/customers', { name: 'Erase customer' }, branch)).customer._id;
+  const id = (await call('POST', '/inventory', { company: co, productName: 'Erase item', quantity: 50, purchasePricePerUnit: 10, salePricePerUnit: 20, unit: 'bottles' }, branch)).item._id;
+  assert.equal((await call('POST', '/sales', { customer, items: line(id), paymentMode: 'partial', paidAmount: 10 }, branch)).status, 201);
+  assert.equal((await call('POST', '/purchases', { company: co, paymentMode: 'credit', items: [{ inventory: id, quantity: 5, purchasePrice: 10 }] }, branch)).status, 201);
+  assert.equal((await call('POST', '/branches/transfers', { sourceBranch: branch, destinationBranch: branchA, items: line(id) }, branch)).status, 201);
+  const before = await everything();
+  const erase = () => call('DELETE', `/branches/${branch}/hard`, { name: 'Erase me' });
+  for (let step = 0; step < 11; step++) { // 9 kinds of records, the transfers and the branch itself
+    try {
+      await admin.command({ configureFailPoint: 'failCommand', mode: { skip: step }, data: { failCommands: ['delete'], errorCode: 8 } });
+    } catch { return t.skip('start mongod with --setParameter enableTestCommands=1 for this test'); }
+    const result = await erase();
+    await admin.command({ configureFailPoint: 'failCommand', mode: 'off' });
+    assert.equal(result.status, 500, `step ${step} was refused`);
+    assert.deepEqual(await everything(), before, `something changed although step ${step} failed`);
+  }
+  assert.equal((await erase()).status, 200);
+  for (const name of ['inventories', 'companies', 'customers', 'sales', 'purchases', 'payables', 'stocklogs', 'cashbook']) assert.equal(await rows(name, { branchId: oid(branch) }), 0, name);
+  assert.deepEqual([await rows('branches', { _id: oid(branch) }), await rows('stock_transfers', { sourceBranch: oid(branch) })], [0, 0]);
 });
 
 test('a refused form can be sent again with the same id, and a wrong id is refused', async () => {
@@ -704,6 +890,74 @@ test('every question and answer is saved, and the answer never depends on it', a
 
     const ttl = (await db.collection('ai_chats').indexes()).find((i) => i.expireAfterSeconds);
     assert.deepEqual([ttl.key, ttl.expireAfterSeconds], [{ createdAt: 1 }, 31536000]);
+  } finally {
+    ai.close();
+  }
+});
+
+test('the list knows the result of each turn, the unknown word, and Haan or Nahi', async () => {
+  let reply = null;
+  let sent = null;
+  const ai = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => { sent = JSON.parse(body); res.writeHead(reply ? 200 : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify(reply || {})); });
+  });
+  await new Promise((resolve) => { ai.listen(PORT + 1, '127.0.0.1', resolve); });
+  const { db } = mongoose.connection;
+  const branch = (await call('POST', '/branches', { name: 'Result branch', code: 'RES' })).branch._id;
+  const base = { success: true, reply: 'Same words?', lang: 'roman', cards: [], actions: [], chips: [], state: {} };
+  const say = async (message, log, extra = {}, state = {}) => {
+    reply = log === null ? null : { ...base, ...extra, log };
+    const answer = await call('POST', '/predict/agent-chat', { message, state }, branch);
+    await eventually(async () => assert.equal(await rows('ai_chats', { question: message, branchId: oid(branch) }), 1));
+    return answer;
+  };
+  const one = (question) => db.collection('ai_chats').findOne({ question, branchId: oid(branch) });
+  const list = async (query = '') => (await call('GET', `/predict/chats?${query}`, undefined, branch)).chats;
+  const guess = { state: { waiting: 'confirm', pending: { crop: 'Maize', problem: 'Fall Armyworm' } }, cards: [{ type: 'check', word: 'zurgoo' }], chips: [{ label: 'Haan' }, { label: 'Nahi' }] };
+  try {
+    await say('a answered', { result: 'answered', answered: true, version: '3.1.0-abc1234' });
+    await say('b asked', { result: 'asked', answered: true });
+    await say('c refused', { result: 'refused', answered: false });
+    await say('d no answer', { result: 'no_answer', answered: false, word: 'jhooti' });
+    await say('e error', null);
+    const first = await say('f guessed', { result: 'guessed', answered: true, word: 'zurgoo' }, guess);
+    const second = await say('g guessed', { result: 'guessed', answered: true, word: 'زرگو' }, guess);
+    await say('h guessed', { result: 'guessed', answered: true, word: 'tokka' }, guess);
+    assert.equal(first.state.guess, first.turnId);
+    assert.deepEqual([(await one('f guessed')).word, (await one('f guessed')).guessRight, (await one('f guessed')).problem], ['zurgoo', null, 'Fall Armyworm']);
+    // The next message settles it. A second tap on the old card changes nothing.
+    await say('Haan', { result: 'answered', answered: true, settled: 'yes' }, {}, first.state);
+    assert.equal(sent.state.guess, first.turnId);
+    await eventually(async () => assert.equal((await one('f guessed')).guessRight, true));
+    await say('Nahi', { result: 'asked', answered: true, settled: 'no' }, {}, second.state);
+    await eventually(async () => assert.equal((await one('g guessed')).guessRight, false));
+    await say('Nahi again', { result: 'asked', answered: true, settled: 'no' }, {}, first.state);
+    await say('Nahi bad', { result: 'asked', answered: true, settled: 'no' }, {}, { guess: { $ne: null } });
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    assert.deepEqual([(await one('f guessed')).guessRight, (await one('h guessed')).guessRight], [true, null]);
+
+    // Rows from before this version, and an AI service that is not updated yet
+    await db.collection('ai_chats').insertMany([
+      { question: 'old good', reply: 'x', answered: true, error: '' }, { question: 'old no answer', reply: 'x', answered: false, error: '' }, { question: 'old error', reply: '', answered: false, error: 'broken' },
+    ].map((r, i) => ({ ...r, branchId: oid(branch), createdAt: new Date(Date.now() - 1000 * (i + 60)), chatId: '', lang: '', photo: false, photoSaid: '', crop: '', problem: '', medicine: '', askedBack: '', seconds: 1, wrong: false, cards: [] })));
+    await say('older service', { answered: false, photo: '', word: 'zurgoo' });
+    assert.deepEqual([(await one('older service')).result, (await one('older service')).word], ['no_answer', 'zurgoo']);
+
+    const names = async (query) => (await list(query)).map((c) => c.question).sort();
+    assert.deepEqual(await names('filter=guessed'), ['f guessed', 'g guessed', 'h guessed']);
+    assert.deepEqual(await names('filter=noanswer'), ['c refused', 'd no answer', 'old no answer', 'older service']);
+    assert.deepEqual(await names('filter=error'), ['e error', 'old error']);
+    assert.equal((await list()).length, 16);
+    assert.deepEqual(await names('search=jhooti'), ['d no answer']);
+
+    const res = await fetch(`${API}/predict/chats/file`, { headers: { authorization: `Bearer ${token}`, 'x-branch-id': branch } });
+    const [head, ...body] = (await res.text()).trim().split('\r\n').map((l) => l.replace(/^\uFEFF/, '').slice(1, -1).split(/","|",|,"/));
+    const table = Object.fromEntries(body.map((cells) => [cells[head.indexOf('Question')], ['Result', 'Unknown word', 'Guess was right', 'AI version'].map((name) => cells[cells.length - head.length + head.indexOf(name)])]));
+    assert.deepEqual([table['a answered'], table['b asked'], table['c refused'], table['d no answer'], table['e error'], table['f guessed'], table['g guessed'], table['h guessed']],
+      [['answered', '', '', '3.1.0-abc1234'], ['asked', '', '', ''], ['refused', '', '', ''], ['no_answer', 'jhooti', '', ''], ['error', '', '', ''], ['guessed', 'zurgoo', 'yes', ''], ['guessed', 'زرگو', 'no', ''], ['guessed', 'tokka', '', '']]);
+    assert.deepEqual([table['old good'][0], table['old no answer'][0], table['old error'][0]], ['', 'no_answer', 'error']);
   } finally {
     ai.close();
   }

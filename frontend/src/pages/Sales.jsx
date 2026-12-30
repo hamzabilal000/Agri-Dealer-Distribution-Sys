@@ -9,8 +9,10 @@ import { useFormId, savedText, notSavedText } from '../utils/useFormId.js'
 import PickOne from '../components/PickOne.jsx'
 import SaleLines from '../components/SaleLines.jsx'
 import ConfirmModal from '../components/ConfirmModal.jsx'
+import ReturnModal, { OldReturns } from '../components/ReturnModal.jsx'
+import { hasSomethingToReturn, returnedValue } from '../utils/returns.js'
 import { billEffects } from '../utils/deleteInfo.js'
-import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil } from 'react-icons/hi'
+import { HiOutlinePlus, HiOutlineSearch, HiOutlineX, HiOutlineDocumentText, HiOutlineCash, HiOutlineTrash, HiOutlineEye, HiOutlinePencil, HiOutlinePrinter } from 'react-icons/hi'
 
 const inp = "w-full px-3.5 py-2.5 rounded-lg border border-gv-border bg-gv-bg/30 text-sm focus:outline-none focus:ring-2 focus:ring-gv-accent/30"
 const fmt = (n) => `₨${(Number(n)||0).toLocaleString()}`
@@ -27,6 +29,7 @@ export default function Sales() {
   const [statusFilter, setStatusFilter] = useState('')
   const [showNew, setShowNew] = useState(false)
   const [viewSale, setViewSale] = useState(null)
+  const [returnOf, setReturnOf] = useState(null)
   const [payModal, setPayModal] = useState(null)
   const [payAmt, setPayAmt] = useState('')
   const [customer, setCustomer] = useState('')
@@ -153,6 +156,7 @@ export default function Sales() {
               <button onClick={() => setViewSale(s)} className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600" title="View"><HiOutlineEye className="w-4 h-4" /></button>
               <button onClick={() => openEdit(s)} className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600" title="Edit"><HiOutlinePencil className="w-4 h-4" /></button>
               {(s.status === 'credit' || s.status === 'partial') && <button onClick={() => { paymentId.renew(); setPayModal(s); setPayAmt('') }} className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600" title="Collect"><HiOutlineCash className="w-4 h-4" /></button>}
+              {hasSomethingToReturn(s) && <button onClick={() => setReturnOf(s)} className="px-2 py-1 rounded-lg hover:bg-gv-bg text-gv-primary text-xs font-bold">Return</button>}
               <button onClick={() => setDeleteConfirm(s)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500" title="Delete"><HiOutlineTrash className="w-4 h-4" /></button>
             </div></td>
           </tr>))}</tbody>
@@ -195,8 +199,8 @@ export default function Sales() {
       {/* View Sale Modal */}
       <Modal open={!!viewSale} onClose={() => setViewSale(null)} size="lg">
         {viewSale && <>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">{viewSale.invoiceNumber}</h2><button onClick={() => setViewSale(null)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div>
-        <div className="p-6 space-y-4">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gv-border"><h2 className="text-lg font-bold">{viewSale.invoiceNumber}</h2><div className="flex items-center gap-1 print:hidden"><button onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gv-border text-sm font-semibold hover:bg-gv-bg"><HiOutlinePrinter className="w-4 h-4" />Print</button><button onClick={() => setViewSale(null)} className="p-2 rounded-lg hover:bg-gv-bg"><HiOutlineX className="w-5 h-5" /></button></div></div>
+        <div className="gv-bill p-6 space-y-4">
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div><span className="text-gv-muted">Customer:</span> <span className="font-bold">{viewSale.customerName}</span></div>
             <div><span className="text-gv-muted">Date:</span> <span className="font-bold">{showDate(viewSale.saleDate)}</span></div>
@@ -204,12 +208,16 @@ export default function Sales() {
             <div><span className="text-gv-muted">Mode:</span> <span className="font-bold">{viewSale.paymentMode}</span></div>
           </div>
           <table className="w-full text-sm"><thead><tr className="bg-gv-bg/50">{['Product','Qty','Price','Disc','Total'].map(h => <th key={h} className="px-3 py-2 text-left text-xs font-semibold text-gv-muted">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-gv-border">{viewSale.items?.map((it, i) => <tr key={i}><td className="px-3 py-2 font-semibold">{it.productName}</td><td className="px-3 py-2">{it.quantity} {it.unit}</td><td className="px-3 py-2">{fmt(it.salePricePerUnit)}</td><td className="px-3 py-2">{fmt(it.discountPerUnit)}</td><td className="px-3 py-2 font-bold">{fmt(it.lineTotal)}</td></tr>)}</tbody>
+            <tbody className="divide-y divide-gv-border">{viewSale.items?.map((it, i) => <tr key={i}><td className="px-3 py-2 font-semibold">{it.productName}</td><td className="px-3 py-2">{it.quantity} {it.unit}{it.returnedQuantity > 0 && <span className="block text-xs text-gv-muted">{it.returnedQuantity} returned</span>}</td><td className="px-3 py-2">{fmt(it.salePricePerUnit)}</td><td className="px-3 py-2">{fmt(it.discountPerUnit)}</td><td className="px-3 py-2 font-bold">{fmt(it.lineTotal)}</td></tr>)}</tbody>
           </table>
+          <OldReturns bill={viewSale} />
+          {viewSale.returns?.length > 0 && <div className="flex justify-between text-sm font-bold"><span>Bill before returns: {fmt(viewSale.totalAmount + returnedValue(viewSale))}</span><span>Returned: {fmt(returnedValue(viewSale))}</span></div>}
           <div className="flex justify-between text-sm font-bold border-t border-gv-border pt-3"><span>Total: {fmt(viewSale.totalAmount)}</span><span className="text-emerald-600">Paid: {fmt(viewSale.paidAmount)}</span><span className="text-red-600">Due: {fmt((viewSale.totalAmount||0)-(viewSale.paidAmount||0))}</span></div>
         </div>
         </>}
       </Modal>
+
+      <ReturnModal kind="sale" bill={returnOf} onClose={() => setReturnOf(null)} onSaved={(sale) => { setReturnOf(null); setViewSale(sale); fetchSales() }} />
 
       {/* Edit Sale Modal */}
       <Modal open={!!editSale} onClose={closeEdit} size="2xl">

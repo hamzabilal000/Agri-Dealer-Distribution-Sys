@@ -28,6 +28,7 @@ export default function BranchManagement() {
   const [form, setForm] = useState({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' })
   const [saving, setSaving] = useState(false)
   const transferId = useFormId()
+  const newBranchId = useFormId()
   const [showTransfer, setShowTransfer] = useState(false)
   const [tfForm, setTfForm] = useState({ sourceBranch: '', destinationBranch: '', notes: '' })
   const [tfItems, setTfItems] = useState([{ inventory: '', quantity: '' }])
@@ -58,9 +59,9 @@ export default function BranchManagement() {
     setSaving(true)
     try {
       if (editing) { await api.put(`/branches/${editing}`, form); toast.success('Updated') }
-      else { await api.post('/branches', form); toast.success('Branch created') }
+      else { const { data } = await api.post('/branches', { ...form, requestId: newBranchId.get() }, ONE_MINUTE); toast.success(savedText(data, 'Branch created')) }
       setShowModal(false); setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); fetchAll()
-    } catch (err) { toast.error(err.response?.data?.message || 'Error') } finally { setSaving(false) }
+    } catch (err) { toast.error(editing ? err.response?.data?.message || 'Error' : notSavedText(err)) } finally { setSaving(false) }
   }
   const handleEdit = (b) => { setForm({ name: b.name, code: b.code, address: b.address || '', phone: b.phone || '', manager: b.manager || '', baseCurrency: b.baseCurrency || 'PKR' }); setEditing(b._id); setShowModal(true) }
   const handleDelete = async (id) => { await api.delete(`/branches/${id}`, ONE_MINUTE); toast.success('Deactivated'); fetchAll() }
@@ -125,7 +126,7 @@ export default function BranchManagement() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-black text-gv-text flex items-center gap-3"><HiOutlineOfficeBuilding className="w-7 h-7 text-gv-accent" />Branch Management</h1><p className="text-sm text-gv-muted">Multi-branch operations & scaling</p></div>
         <div className="flex gap-2">
-          <button onClick={() => { setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-4 py-2 bg-gv-primary text-white rounded-xl font-semibold text-sm"><HiOutlinePlus className="w-4 h-4" />New Branch</button>
+          <button onClick={() => { newBranchId.renew(); setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); setShowModal(true) }} className="inline-flex items-center gap-2 px-4 py-2 bg-gv-primary text-white rounded-xl font-semibold text-sm"><HiOutlinePlus className="w-4 h-4" />New Branch</button>
           <button onClick={() => { transferId.renew(); setShowTransfer(true) }} className="inline-flex items-center gap-2 px-4 py-2 border border-gv-border rounded-xl font-semibold text-sm hover:bg-gv-bg"><HiOutlineSwitchHorizontal className="w-4 h-4" />Transfer Stock</button>
         </div>
       </div>
@@ -152,7 +153,7 @@ export default function BranchManagement() {
           </div>
         </div>)}
         {/* Create Another Branch card */}
-        <button onClick={() => { setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); setShowModal(true) }} className="group bg-white rounded-xl border-2 border-dashed border-gv-border p-5 hover:border-gv-accent hover:shadow-md transition-all flex flex-col items-center justify-center gap-3 min-h-[160px]">
+        <button onClick={() => { newBranchId.renew(); setForm({ name: '', code: '', address: '', phone: '', manager: '', baseCurrency: 'PKR' }); setEditing(null); setShowModal(true) }} className="group bg-white rounded-xl border-2 border-dashed border-gv-border p-5 hover:border-gv-accent hover:shadow-md transition-all flex flex-col items-center justify-center gap-3 min-h-[160px]">
           <div className="w-12 h-12 rounded-xl bg-gv-primary/5 group-hover:bg-gv-accent/10 flex items-center justify-center transition-colors"><HiOutlinePlus className="w-6 h-6 text-gv-muted group-hover:text-gv-accent transition-colors" /></div>
           <span className="text-sm font-bold text-gv-muted group-hover:text-gv-accent transition-colors">Create Another Branch</span>
           <span className="text-[10px] text-gv-muted">Each branch has independent data</span>

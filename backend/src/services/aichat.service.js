@@ -5,6 +5,9 @@ const { escapeRegex } = require('../utils/text');
 
 const cut = (value, length) => String(value ?? '').trim().slice(0, length);
 const IN_CROP = ['crop', 'problem', 'confirm'];
+const RESULTS = ['answered', 'asked', 'guessed', 'refused', 'no_answer'];
+// An AI service that is not updated yet sends no result
+const resultOf = (log) => (RESULTS.includes(log.result) ? log.result : log.answered === false ? 'no_answer' : 'answered');
 
 // What is worth keeping from one answer of the AI service
 function facts(answer, photo) {
@@ -24,7 +27,10 @@ function facts(answer, photo) {
     problem: cut(about.problem, 80),
     medicine: treatment ? cut(treatment.medicine?.name || 'Not in the shop', 200) : '',
     askedBack: asks ? cut([waiting, chips.map((c) => c.label).join(', ')].filter(Boolean).join(': '), 500) : '',
+    result: resultOf(log),
     answered: log.answered !== false,
+    word: cut(log.word, 100),
+    version: cut(log.version, 40),
     cards: actions.map((a) => ({ id: cut(a.id, 64), title: cut(a.title, 100) })),
   };
 }
@@ -45,20 +51,23 @@ const saveTurn = ({ id, branchId, chatId, question, photo, seconds, answer, erro
   question: cut(question, 2000),
   photo: Boolean(photo),
   seconds: Math.round(seconds * 10) / 10,
-  ...(answer ? facts(answer, photo) : { error: cut(error, 500), answered: false }),
+  ...(answer ? facts(answer, photo) : { error: cut(error, 500), result: 'error', answered: false }),
 }));
 
 const markWrong = (id) => quietly(() => mongoose.isValidObjectId(id) && AiChat.updateOne({ _id: String(id) }, { wrong: true }));
+// "Haan" or "Nahi" under a guess. The first answer stays, a second tap on the old card changes nothing.
+const markGuess = (id, right) => quietly(() => mongoose.isValidObjectId(id) && AiChat.updateOne({ _id: String(id), result: 'guessed', guessRight: null }, { guessRight: right }));
 const markConfirmed = (id, cardId) => quietly(() => mongoose.isValidObjectId(id) && AiChat.updateOne({ _id: String(id), 'cards.id': cardId }, { $set: { 'cards.$.confirmed': true } }));
 
-const FILTERS = { wrong: { wrong: true }, noanswer: { answered: false, error: '' }, error: { error: { $gt: '' } } };
+// `answered` and `error` are also in the rows that were saved before there was a result
+const FILTERS = { wrong: { wrong: true }, guessed: { result: 'guessed' }, noanswer: { answered: false, error: '' }, error: { error: { $gt: '' } } };
 
 function listQuery({ search, filter }, branchId) {
   const query = { ...(branchId && { branchId }), ...FILTERS[filter] };
   const words = cut(typeof search === 'string' ? search : '', 100);
   if (words) {
     const rx = { $regex: escapeRegex(words), $options: 'i' };
-    query.$or = ['question', 'reply', 'crop', 'problem', 'medicine'].map((field) => ({ [field]: rx }));
+    query.$or = ['question', 'reply', 'crop', 'problem', 'medicine', 'word'].map((field) => ({ [field]: rx }));
   }
   return query;
 }
@@ -81,6 +90,10 @@ const COLUMNS = [
   ['Error', (r) => r.error],
   ['Marked wrong', (r) => yes(r.wrong)],
   ['No answer', (r) => yes(!r.answered && !r.error)],
+  ['Result', (r) => r.result || (r.error ? 'error' : r.answered ? '' : 'no_answer')],
+  ['Unknown word', (r) => r.word],
+  ['Guess was right', (r) => ({ true: 'yes', false: 'no' })[r.guessRight] || ''],
+  ['AI version', (r) => r.version],
   ['Confirmed', (r) => r.cards.filter((c) => c.confirmed).map((c) => c.title).join(', ')],
 ];
 const yes = (value) => (value ? 'yes' : '');
@@ -101,4 +114,4 @@ async function* csv(query) {
   for await (const row of AiChat.find(query).sort({ createdAt: -1 }).lean().cursor()) yield csvLine(COLUMNS.map(([, get]) => get(row, branches)));
 }
 
-module.exports = { csv, listQuery, markConfirmed, markWrong, saveTurn };
+module.exports = { csv, listQuery, markConfirmed, markGuess, markWrong, saveTurn };

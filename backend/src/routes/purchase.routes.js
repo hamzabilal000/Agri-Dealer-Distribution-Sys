@@ -7,6 +7,7 @@ const {
   getPurchase,
   recordPayment,
   createReturn,
+  previewReturn,
   getPayableSummary,
 } = require('../controllers/purchase.controller');
 
@@ -18,5 +19,6 @@ router.get('/:id', getPurchase);
 router.post('/', onlyOnce, createPurchase);
 router.post('/:id/pay', onlyOnce, recordPayment);
 router.post('/:id/return', onlyOnce, createReturn);
+router.post('/:id/return/preview', previewReturn);
 
 module.exports = router;

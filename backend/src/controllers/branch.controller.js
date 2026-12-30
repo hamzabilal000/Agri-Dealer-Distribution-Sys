@@ -33,10 +33,13 @@ exports.getBranchNames = async (req, res) => {
 
 exports.createBranch = async (req, res) => {
   try {
-    const count = await Branch.countDocuments();
-    const branch = await Branch.create({ ...branchFields(req.body), isMain: count === 0 });
-    res.status(201).json({ success: true, message: 'Branch created.', branch });
-  } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+    const answer = await saveAll(async () => {
+      const count = await Branch.countDocuments();
+      const branch = await Branch.create({ ...branchFields(req.body), isMain: count === 0 });
+      return { success: true, message: 'Branch created.', branch };
+    }, { once: req.form, status: 201 });
+    res.status(201).json(answer);
+  } catch (e) { await sendErrorOnce(req, res, e); }
 };
 
 exports.updateBranch = async (req, res) => {
@@ -60,40 +63,29 @@ exports.deleteBranch = async (req, res) => {
 // ── HARD DELETE: removes branch and ALL associated data ──
 exports.hardDeleteBranch = async (req, res) => {
   try {
-    const branchId = req.params.id;
-    const b = await Branch.findById(branchId);
-    if (!b) return res.status(404).json({ success: false, message: 'Branch not found.' });
-    if (b.isMain) return res.status(400).json({ success: false, message: 'The main branch cannot be deleted.' });
-    if (!(await Branch.exists({ _id: { $ne: b._id }, isActive: true }))) {
-      return res.status(400).json({ success: false, message: 'This is the last active branch, so it cannot be deleted.' });
-    }
-    if (req.body?.name !== b.name) return res.status(400).json({ success: false, message: 'The branch name does not match. Nothing was deleted.' });
+    const answer = await saveAll(async () => {
+      const b = await Branch.findById(req.params.id);
+      if (!b) throw httpError(404, 'Branch not found.');
+      if (b.isMain) throw httpError(400, 'The main branch cannot be deleted.');
+      if (!(await Branch.exists({ _id: { $ne: b._id }, isActive: true }))) throw httpError(400, 'This is the last active branch, so it cannot be deleted.');
+      if (req.body?.name !== b.name) throw httpError(400, 'The branch name does not match. Nothing was deleted.');
 
-    // Delete all branch-scoped data
-    await Promise.all([
-      Inventory.deleteMany({ branchId }),
-      Company.deleteMany({ branchId }),
-      Customer.deleteMany({ branchId }),
-      Sale.deleteMany({ branchId }),
-      Purchase.deleteMany({ branchId }),
-      Payable.deleteMany({ branchId }),
-      StockLog.deleteMany({ branchId }),
-      Notification.deleteMany({ branchId }),
-      CashBook.deleteMany({ branchId }),
-      StockTransfer.deleteMany({ $or: [{ sourceBranch: branchId }, { destinationBranch: branchId }] }),
-    ]);
+      // Delete all branch-scoped data
+      const branchId = b._id;
+      for (const Model of [Inventory, Company, Customer, Sale, Purchase, Payable, StockLog, Notification, CashBook]) await Model.deleteMany({ branchId });
+      await StockTransfer.deleteMany({ $or: [{ sourceBranch: branchId }, { destinationBranch: branchId }] });
+      await Branch.deleteOne({ _id: branchId });
 
-    await Branch.findByIdAndDelete(branchId);
-
-    // If this was the main branch, promote next one
-    const remaining = await Branch.find({ isActive: true }).sort({ createdAt: 1 });
-    if (remaining.length > 0 && !remaining.some(r => r.isMain)) {
-      remaining[0].isMain = true;
-      await remaining[0].save();
-    }
-
-    res.json({ success: true, message: `Branch "${b.name}" and all its data deleted permanently.` });
-  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+      // If no branch is the main one, promote the oldest
+      const remaining = await Branch.find({ isActive: true }).sort({ createdAt: 1 });
+      if (remaining.length > 0 && !remaining.some((r) => r.isMain)) {
+        remaining[0].isMain = true;
+        await remaining[0].save();
+      }
+      return { success: true, message: `Branch "${b.name}" and all its data deleted permanently.` };
+    });
+    res.json(answer);
+  } catch (e) { sendError(res, e); }
 };
 
 // ── STOCK TRANSFER ──

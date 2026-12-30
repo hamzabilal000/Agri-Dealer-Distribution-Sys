@@ -18,7 +18,12 @@ const aiChatSchema = new mongoose.Schema(
     problem: text(80),
     medicine: text(200), // the medicine on the card
     askedBack: text(500), // what AI Help wanted to know, with its buttons
-    answered: { type: Boolean, default: true }, // false: it did not understand or had no safe answer
+    // What happened: answered, asked, guessed, refused, no_answer or error. Older rows have only `answered`.
+    result: text(20),
+    answered: { type: Boolean, default: true }, // false: it did not understand, had no safe answer or refused
+    word: text(100), // a word of the user that is not in our list
+    guessRight: { type: Boolean, default: null }, // guessed: true after "Haan", false after "Nahi", null when the owner did not say
+    version: text(40), // of the AI service
     seconds: { type: Number, default: 0 },
     error: text(500),
     wrong: { type: Boolean, default: false }, // the owner pressed "Ghalat hai"
